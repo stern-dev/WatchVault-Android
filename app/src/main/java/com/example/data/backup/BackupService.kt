@@ -39,6 +39,7 @@ object BackupService {
                 put("sequelInfo", item.sequelInfo ?: JSONObject.NULL)
                 put("nextReleaseDate", item.nextReleaseDate ?: JSONObject.NULL)
                 put("hasNewUpdate", item.hasNewUpdate)
+                put("airDateReminderEnabled", item.airDateReminderEnabled)
                 put("pinned", item.pinned)
                 put("rewatchCount", item.rewatchCount)
                 put("memoryNote", item.memoryNote)
@@ -201,6 +202,7 @@ object BackupService {
                     sequelInfo = sequelInfo,
                     nextReleaseDate = nextReleaseDate,
                     hasNewUpdate = obj.optBoolean("hasNewUpdate", false),
+                    airDateReminderEnabled = obj.optBoolean("airDateReminderEnabled", false),
                     pinned = obj.optBoolean("pinned", false),
                     rewatchCount = obj.optInt("rewatchCount", 0).coerceAtLeast(0),
                     memoryNote = obj.optString("memoryNote", ""),

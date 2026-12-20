@@ -26,25 +26,15 @@ class AirDateReminderWorker(
             ?: return Result.success()
         val isTestVerification = inputData.getBoolean(KEY_IS_TEST_VERIFICATION, false)
 
-        val user = Firebase.auth.currentUser ?: return Result.success()
-        val uid = user.uid
-
-        val db = FirestoreInstanceProvider.get(applicationContext)
-        val mediaRepo = MediaRepository(db)
-        val prefsRepo = UserPreferencesRepository(applicationContext)
-        val tmdbService = TmdbService()
-
-        val items = mediaRepo.fetchMediaItemsOnce(uid).getOrElse { err ->
-            if (isTestVerification) {
-                emptyList()
-            } else {
-                Log.w(TAG, "Failed fetching items for reminder $itemId", err)
-                return Result.retry()
-            }
-        }
-
+        val user = Firebase.auth.currentUser
         if (isTestVerification) {
-            val matchedItem = items.firstOrNull { it.id == itemId } ?: MediaItem(
+            val matchedItem = if (user != null) {
+                val db = FirestoreInstanceProvider.get(applicationContext)
+                val mediaRepo = MediaRepository(db)
+                mediaRepo.fetchMediaItemsOnce(user.uid).getOrNull()?.firstOrNull { it.id == itemId }
+            } else {
+                null
+            } ?: MediaItem(
                 id = "test_preview",
                 title = inputData.getString(KEY_TEST_TITLE)?.takeIf { it.isNotBlank() }
                     ?: "Sample Season Premiere",
@@ -59,6 +49,18 @@ class AirDateReminderWorker(
                 isTest = true
             )
             return if (posted) Result.success() else Result.failure()
+        }
+
+        val uid = user?.uid ?: return Result.success()
+
+        val db = FirestoreInstanceProvider.get(applicationContext)
+        val mediaRepo = MediaRepository(db)
+        val prefsRepo = UserPreferencesRepository(applicationContext)
+        val tmdbService = TmdbService()
+
+        val items = mediaRepo.fetchMediaItemsOnce(uid).getOrElse { err ->
+            Log.w(TAG, "Failed fetching items for reminder $itemId", err)
+            return Result.retry()
         }
 
         val item = items.firstOrNull { it.id == itemId } ?: return Result.success()

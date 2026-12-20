@@ -483,7 +483,9 @@ fun SettingsScreen(
                     if (canPinWidget) {
                         Button(
                             onClick = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                                    widgetManager.isRequestPinAppWidgetSupported
+                                ) {
                                     widgetManager.requestPinAppWidget(
                                         ComponentName(context, WatchVaultWidgetReceiver::class.java),
                                         null,

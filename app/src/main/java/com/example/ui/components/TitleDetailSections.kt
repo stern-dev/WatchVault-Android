@@ -2,7 +2,7 @@ package com.example.ui.components
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -170,7 +170,7 @@ fun WatchProvidersSection(
                 OutlinedButton(
                     onClick = {
                         try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+                            context.startActivity(Intent(Intent.ACTION_VIEW, link.toUri()))
                         } catch (_: ActivityNotFoundException) {
                         }
                     },
