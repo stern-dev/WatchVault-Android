@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -28,6 +29,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -39,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.MediaItem
+import com.example.notifications.ReleaseNotificationHelper
 import com.example.ui.theme.VaultAmber
 import com.example.ui.theme.VaultCrimson
 import com.example.ui.theme.VaultEmerald
@@ -55,6 +59,9 @@ import java.util.concurrent.TimeUnit
 @Composable
 fun ReleaseQuickActionSheet(
     entry: CalendarReleaseEntry,
+    reminderHour: Int = 9,
+    reminderMinute: Int = 0,
+    onToggleAirDateReminder: (MediaItem) -> Unit = {},
     onViewDetails: (MediaItem) -> Unit,
     onMoveToWatching: (MediaItem) -> Unit,
     onPlusOneEp: (MediaItem) -> Unit,
@@ -144,6 +151,65 @@ fun ReleaseQuickActionSheet(
                             )
                         }
                     }
+                }
+            }
+
+            // Action 0: Synced Exact-Day Push Notification Switch
+            val timeLabel = ReleaseNotificationHelper.formatTimeLabel(reminderHour, reminderMinute)
+            val reminderSubtitle = when {
+                item.airDateReminderEnabled && entry.dayKey != null -> {
+                    val base = "Fires ${entry.dayKey.formatDisplay("MMM d")} at $timeLabel"
+                    if (item.isReturningTvSeries()) "$base • Auto-follows next episode" else base
+                }
+                item.airDateReminderEnabled -> {
+                    "Armed — fires at $timeLabel once TMDB announces air date"
+                }
+                else -> {
+                    "Status bar notification on exact release day ($timeLabel)"
+                }
+            }
+            GlassSurface(
+                shape = RoundedCornerShape(14.dp),
+                elevated = item.airDateReminderEnabled,
+                borderOverride = if (item.airDateReminderEnabled) {
+                    glassSpecularBorder(width = 1.dp, accentGlow = VaultAmber.copy(alpha = 0.65f))
+                } else null,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.NotificationsActive,
+                        contentDescription = null,
+                        tint = if (item.airDateReminderEnabled) VaultAmber else VaultTextMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Air-Day Push Alert",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = VaultTextPrimary
+                        )
+                        Text(
+                            text = reminderSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VaultTextSecondary
+                        )
+                    }
+                    Switch(
+                        checked = item.airDateReminderEnabled,
+                        onCheckedChange = { onToggleAirDateReminder(item) },
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = VaultAmber,
+                            checkedThumbColor = VaultTextPrimary
+                        ),
+                        modifier = Modifier.testTag("release_sheet_reminder_switch")
+                    )
                 }
             }
 

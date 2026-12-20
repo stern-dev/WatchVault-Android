@@ -121,6 +121,15 @@ class ReleaseCheckWorker(
         val refreshedItems = mediaRepo.fetchMediaItemsOnce(uid).getOrElse { items }
         WidgetSnapshotStore.syncFromItemsAndRefresh(applicationContext, refreshedItems)
 
+        val reminderHour = prefsRepo.reminderHour.first()
+        val reminderMinute = prefsRepo.reminderMinute.first()
+        AirDateReminderScheduler.reconcileAll(
+            context = applicationContext,
+            items = refreshedItems,
+            reminderHour = reminderHour,
+            reminderMinute = reminderMinute
+        )
+
         val notificationsEnabled = prefsRepo.releaseNotificationsEnabled.first()
         if (notificationsEnabled) {
             val alertItems = ReleaseNotificationHelper.findAlertableItems(refreshedItems)

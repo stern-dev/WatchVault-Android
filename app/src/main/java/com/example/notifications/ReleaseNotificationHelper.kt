@@ -16,12 +16,16 @@ import com.example.R
 import com.example.model.MediaBucket
 import com.example.model.MediaItem
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
 object ReleaseNotificationHelper {
     const val CHANNEL_ID = "watchvault_releases"
+    const val EXTRA_OPEN_BUCKET = "open_bucket"
+    const val EXTRA_OPEN_ITEM_ID = "open_item_id"
     private const val NOTIFICATION_ID_RELEASES = 4201
+    private const val NOTIFICATION_ID_EXACT_BASE = 4300
 
     fun hasNotificationPermission(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
@@ -82,10 +86,11 @@ object ReleaseNotificationHelper {
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_BUCKET, MediaBucket.WAITING.value)
         }
         val contentPendingIntent = PendingIntent.getActivity(
             context,
-            0,
+            NOTIFICATION_ID_RELEASES,
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -123,6 +128,73 @@ object ReleaseNotificationHelper {
         } catch (_: SecurityException) {
             false
         }
+    }
+
+    fun notifyExactAirDate(
+        context: Context,
+        item: MediaItem,
+        airDateIso: String
+    ): Boolean {
+        if (!hasNotificationPermission(context)) return false
+        ensureChannel(context)
+
+        val notificationId = NOTIFICATION_ID_EXACT_BASE + (item.id.hashCode() and 0x0FFF)
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_BUCKET, MediaBucket.WAITING.value)
+            putExtra(EXTRA_OPEN_ITEM_ID, item.id)
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            context,
+            notificationId,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val titleText = if (item.mediaType == "tv") {
+            "Airing Today: ${item.title}"
+        } else {
+            "Releasing Today: ${item.title}"
+        }
+
+        val bodyText = buildString {
+            val detail = item.sequelInfo?.takeIf { it.isNotBlank() }
+                ?: if (item.mediaType == "tv") {
+                    "New episode / season drops today ($airDateIso)."
+                } else {
+                    "Upcoming sequel drops today ($airDateIso)."
+                }
+            append(detail)
+            if (item.isReturningTvSeries()) {
+                append(" Next TMDB air date will auto-arm afterward.")
+            }
+        }
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_vault_notification)
+            .setContentTitle(titleText)
+            .setContentText(bodyText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(contentPendingIntent)
+            .build()
+
+        return try {
+            NotificationManagerCompat.from(context).notify(notificationId, notification)
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    fun formatTimeLabel(hour: Int, minute: Int): String {
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, hour.coerceIn(0, 23))
+            set(Calendar.MINUTE, minute.coerceIn(0, 59))
+        }
+        return SimpleDateFormat("h:mm a", Locale.getDefault()).format(cal.time)
     }
 
     private fun todayIsoDate(): String =

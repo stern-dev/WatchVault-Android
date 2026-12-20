@@ -63,6 +63,7 @@ function validMoviePayload(uid, now = new Date(Date.now() - 5000)) {
     sequelInfo: "Part 2 of 3 • Next: Spider-Man: Beyond the Spider-Verse (2027-06-04)",
     nextReleaseDate: "2027-06-04",
     hasNewUpdate: false,
+    airDateReminderEnabled: false,
     pinned: false,
     rewatchCount: 0,
     memoryNote: "Watched in theater",
@@ -200,6 +201,14 @@ test("Authenticated owner can create items, pin Up Next, increment/undo episodes
       updatedAt: new Date(Date.now() - 300),
     })
   );
+
+  // Action 8: Toggle exact-day airDateReminderEnabled on release calendar items
+  await assertSucceeds(
+    aliceCol.doc("movie_569094").update({
+      airDateReminderEnabled: true,
+      updatedAt: new Date(Date.now() - 250),
+    })
+  );
 });
 
 test("Authenticated owner can create and update synced preferences, while Bob is denied", async () => {
@@ -290,6 +299,13 @@ test("Rejects ghost fields, invalid rewatchCount/rating/runtime, and cross-user 
   await assertFails(
     aliceCol.doc("tv_1399").update({
       genres: [12345],
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  await assertFails(
+    aliceCol.doc("tv_1399").update({
+      airDateReminderEnabled: "yes",
       updatedAt: new Date(Date.now() - 100),
     })
   );

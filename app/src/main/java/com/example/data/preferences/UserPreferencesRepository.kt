@@ -5,11 +5,14 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.ui.theme.VaultThemePreset
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONObject
 
 private val Context.watchVaultDataStore: DataStore<Preferences> by preferencesDataStore(name = "watchvault_prefs")
 
@@ -26,6 +29,9 @@ class UserPreferencesRepository(private val context: Context) {
         val STREAMING_REGION = stringPreferencesKey("streaming_region")
         val RELEASE_NOTIFICATIONS_ENABLED = booleanPreferencesKey("release_notifications_enabled")
         val LAST_NOTIFIED_SIGNATURE = stringPreferencesKey("last_notified_release_signature")
+        val REMINDER_HOUR = intPreferencesKey("air_date_reminder_hour")
+        val REMINDER_MINUTE = intPreferencesKey("air_date_reminder_minute")
+        val LAST_FIRED_AIR_DATES = stringPreferencesKey("last_fired_air_dates_json")
     }
 
     val pinCode: Flow<String> = context.watchVaultDataStore.data.map { prefs ->
@@ -54,6 +60,14 @@ class UserPreferencesRepository(private val context: Context) {
 
     val lastNotifiedReleaseSignature: Flow<String> = context.watchVaultDataStore.data.map { prefs ->
         prefs[Keys.LAST_NOTIFIED_SIGNATURE].orEmpty()
+    }
+
+    val reminderHour: Flow<Int> = context.watchVaultDataStore.data.map { prefs ->
+        (prefs[Keys.REMINDER_HOUR] ?: DEFAULT_REMINDER_HOUR).coerceIn(0, 23)
+    }
+
+    val reminderMinute: Flow<Int> = context.watchVaultDataStore.data.map { prefs ->
+        (prefs[Keys.REMINDER_MINUTE] ?: DEFAULT_REMINDER_MINUTE).coerceIn(0, 59)
     }
 
     suspend fun setPinCode(newPin: String) {
@@ -100,7 +114,61 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setReminderTime(hour: Int, minute: Int) {
+        context.watchVaultDataStore.edit { prefs ->
+            prefs[Keys.REMINDER_HOUR] = hour.coerceIn(0, 23)
+            prefs[Keys.REMINDER_MINUTE] = minute.coerceIn(0, 59)
+        }
+    }
+
+    suspend fun getLastFiredAirDate(itemId: String): String? {
+        val raw = context.watchVaultDataStore.data.first()[Keys.LAST_FIRED_AIR_DATES].orEmpty()
+        if (raw.isBlank()) return null
+        return try {
+            val obj = JSONObject(raw)
+            obj.optString(itemId).takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun markAirDateFired(itemId: String, dateIso: String) {
+        context.watchVaultDataStore.edit { prefs ->
+            val obj = try {
+                val raw = prefs[Keys.LAST_FIRED_AIR_DATES].orEmpty()
+                if (raw.isBlank()) JSONObject() else JSONObject(raw)
+            } catch (_: Exception) {
+                JSONObject()
+            }
+            obj.put(itemId, dateIso.take(10))
+            // Bound stored keys cleanly
+            while (obj.length() > 150) {
+                val firstKey = obj.keys().next()
+                obj.remove(firstKey)
+            }
+            prefs[Keys.LAST_FIRED_AIR_DATES] = obj.toString()
+        }
+    }
+
+    suspend fun clearAirDateFired(itemId: String) {
+        context.watchVaultDataStore.edit { prefs ->
+            val raw = prefs[Keys.LAST_FIRED_AIR_DATES].orEmpty()
+            if (raw.isBlank()) return@edit
+            val obj = try {
+                JSONObject(raw)
+            } catch (_: Exception) {
+                return@edit
+            }
+            if (obj.has(itemId)) {
+                obj.remove(itemId)
+                prefs[Keys.LAST_FIRED_AIR_DATES] = obj.toString()
+            }
+        }
+    }
+
     companion object {
         const val DEFAULT_PIN = "1234"
+        const val DEFAULT_REMINDER_HOUR = 9
+        const val DEFAULT_REMINDER_MINUTE = 0
     }
 }

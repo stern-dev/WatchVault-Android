@@ -113,6 +113,9 @@ import com.google.firebase.Timestamp
 fun HomeShell(
     viewModel: WatchVaultViewModel,
     userEmail: String?,
+    deepLinkBucket: String? = null,
+    deepLinkItemId: String? = null,
+    onConsumeDeepLink: () -> Unit = {},
     onLockNow: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -127,6 +130,8 @@ fun HomeShell(
     val themePreset by viewModel.themePreset.collectAsStateWithLifecycle()
     val streamingRegion by viewModel.streamingRegion.collectAsStateWithLifecycle()
     val releaseNotificationsEnabled by viewModel.releaseNotificationsEnabled.collectAsStateWithLifecycle()
+    val reminderHour by viewModel.reminderHour.collectAsStateWithLifecycle()
+    val reminderMinute by viewModel.reminderMinute.collectAsStateWithLifecycle()
     val isCheckingReleases by viewModel.isCheckingReleases.collectAsStateWithLifecycle()
     val richDetailState by viewModel.richDetailState.collectAsStateWithLifecycle()
     val aiPicksState by viewModel.aiPicksState.collectAsStateWithLifecycle()
@@ -164,6 +169,22 @@ fun HomeShell(
     }
 
     val allItems = (vaultState as? VaultUiState.Success)?.items.orEmpty()
+
+    LaunchedEffect(deepLinkBucket, deepLinkItemId, allItems) {
+        if (!deepLinkBucket.isNullOrBlank()) {
+            selectedBucket = MediaBucket.fromValue(deepLinkBucket)
+            if (deepLinkItemId.isNullOrBlank()) {
+                onConsumeDeepLink()
+            } else {
+                val matched = allItems.firstOrNull { it.id == deepLinkItemId }
+                if (matched != null) {
+                    detailItemId = matched.id
+                    viewModel.loadRichDetail(matched)
+                    onConsumeDeepLink()
+                }
+            }
+        }
+    }
     val mergedPlaylists = remember(customPlaylists, allItems) {
         val list = mutableListOf<String>()
         (customPlaylists + allItems.flatMap { it.playlists }).forEach { name ->
@@ -656,6 +677,8 @@ fun HomeShell(
                                         selectedPlaylist = selectedPlaylist,
                                         availablePlaylists = mergedPlaylists,
                                         isCheckingReleases = isCheckingReleases,
+                                        reminderHour = reminderHour,
+                                        reminderMinute = reminderMinute,
                                         selectedItemIds = selectedItemIds,
                                         onToggleSelection = viewModel::toggleSelection,
                                         onSelectCategory = { selectedCategory = it },
@@ -666,6 +689,7 @@ fun HomeShell(
                                             viewModel.moveToBucket(item, MediaBucket.WATCHING)
                                         },
                                         onPlusOneEp = { viewModel.incrementEpisode(it) },
+                                        onToggleAirDateReminder = { viewModel.toggleAirDateReminder(it) },
                                         onStatusMessage = viewModel::emitMessage,
                                         onCardClick = openDetailFor,
                                         onEditDialogClick = { editingItem = it },
@@ -938,6 +962,8 @@ fun HomeShell(
             includeSpecials = includeSpecials,
             autoCheckReleases = autoCheckReleases,
             releaseNotificationsEnabled = releaseNotificationsEnabled,
+            reminderHour = reminderHour,
+            reminderMinute = reminderMinute,
             pinLockEnabled = pinLockEnabled ?: true,
             biometricEnabled = biometricEnabled,
             selectedTheme = themePreset,
@@ -951,6 +977,7 @@ fun HomeShell(
             onToggleSpecials = viewModel::setIncludeSpecials,
             onToggleAutoCheckReleases = viewModel::setAutoCheckReleases,
             onToggleReleaseNotifications = viewModel::setReleaseNotificationsEnabled,
+            onUpdateReminderTime = viewModel::setReminderTime,
             onSendTestNotification = viewModel::sendTestReleaseNotification,
             onTogglePinLock = viewModel::setPinLockEnabled,
             onToggleBiometric = viewModel::setBiometricEnabled,

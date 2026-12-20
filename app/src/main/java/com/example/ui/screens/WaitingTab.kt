@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -32,11 +36,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.model.MediaBucket
 import com.example.model.MediaCategory
 import com.example.model.MediaItem
+import com.example.notifications.ReleaseNotificationHelper
 import com.example.ui.VaultSortOption
 import com.example.ui.components.CalendarReleaseEntry
 import com.example.ui.components.GlassSurface
@@ -66,6 +72,8 @@ fun WaitingTab(
     selectedPlaylist: String? = null,
     availablePlaylists: List<String> = emptyList(),
     isCheckingReleases: Boolean,
+    reminderHour: Int = 9,
+    reminderMinute: Int = 0,
     selectedItemIds: Set<String>,
     onToggleSelection: (String) -> Unit,
     onSelectCategory: (MediaCategory?) -> Unit,
@@ -74,6 +82,7 @@ fun WaitingTab(
     onCheckForReleases: (List<MediaItem>) -> Unit,
     onMoveToWatching: (MediaItem) -> Unit,
     onPlusOneEp: (MediaItem) -> Unit = {},
+    onToggleAirDateReminder: (MediaItem) -> Unit = {},
     onStatusMessage: (String) -> Unit = {},
     onCardClick: (MediaItem) -> Unit,
     onEditDialogClick: (MediaItem) -> Unit,
@@ -81,11 +90,38 @@ fun WaitingTab(
     onMoveToBucket: (MediaItem, MediaBucket) -> Unit,
     onDeleteItem: (MediaItem) -> Unit
 ) {
+    val context = LocalContext.current
     var selectedSourceTag by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var sortOption by remember { mutableStateOf(VaultSortOption.DEFAULT) }
     var viewMode by remember { mutableStateOf(WaitingViewMode.LIST) }
     var quickActionEntry by remember { mutableStateOf<CalendarReleaseEntry?>(null) }
+    var pendingReminderItem by remember { mutableStateOf<MediaItem?>(null) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val target = pendingReminderItem
+        pendingReminderItem = null
+        if (granted && target != null) {
+            onToggleAirDateReminder(target)
+        } else if (!granted && target != null) {
+            onStatusMessage("Notification permission is required for air-day status bar alerts.")
+        }
+    }
+
+    val handleReminderToggle: (MediaItem) -> Unit = { targetItem ->
+        val wantingToEnable = !targetItem.airDateReminderEnabled
+        if (wantingToEnable &&
+            !ReleaseNotificationHelper.hasNotificationPermission(context) &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        ) {
+            pendingReminderItem = targetItem
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            onToggleAirDateReminder(targetItem)
+        }
+    }
 
     val selectionMode = selectedItemIds.isNotEmpty()
 
@@ -311,8 +347,11 @@ fun WaitingTab(
                 returningWatchingItems = filteredReturningWatching,
                 selectionMode = selectionMode,
                 selectedItemIds = selectedItemIds,
+                reminderHour = reminderHour,
+                reminderMinute = reminderMinute,
                 onToggleSelection = onToggleSelection,
-                onOpenQuickActions = { entry -> quickActionEntry = entry }
+                onOpenQuickActions = { entry -> quickActionEntry = entry },
+                onToggleReminder = handleReminderToggle
             )
         } else {
             LazyColumn(
@@ -346,8 +385,12 @@ fun WaitingTab(
     }
 
     quickActionEntry?.let { entry ->
+        val liveItem = (items + returningWatchingItems).firstOrNull { it.id == entry.item.id } ?: entry.item
         ReleaseQuickActionSheet(
-            entry = entry,
+            entry = entry.copy(item = liveItem),
+            reminderHour = reminderHour,
+            reminderMinute = reminderMinute,
+            onToggleAirDateReminder = handleReminderToggle,
             onViewDetails = onCardClick,
             onMoveToWatching = onMoveToWatching,
             onPlusOneEp = onPlusOneEp,

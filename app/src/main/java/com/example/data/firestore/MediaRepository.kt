@@ -255,6 +255,7 @@ class MediaRepository(
                     "playlists" to cleanPlaylists,
                     "watchedEpisodes" to cleanWatched,
                     "hasNewUpdate" to item.hasNewUpdate,
+                    "airDateReminderEnabled" to item.airDateReminderEnabled,
                     "pinned" to item.pinned,
                     "rewatchCount" to item.rewatchCount.coerceIn(0, 10000),
                     "memoryNote" to item.memoryNote.take(2000),
@@ -722,6 +723,32 @@ class MediaRepository(
         }
     }
 
+    suspend fun setAirDateReminder(
+        userId: String,
+        itemId: String,
+        enabled: Boolean
+    ): Result<Unit> {
+        val docPath = "users/$userId/media_items/$itemId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Signed-in user changed; refusing cross-user write." }
+            require(itemId.isNotBlank()) { "Item ID must not be blank" }
+
+            itemsCollection(uid).document(itemId).update(
+                mapOf(
+                    "airDateReminderEnabled" to enabled,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun rewatchItem(
         userId: String,
         item: MediaItem
@@ -781,6 +808,7 @@ class MediaRepository(
                 updates["watchedEpisodes"] = emptyList<String>()
             }
             if (targetBucket == MediaBucket.WATCHED) {
+                updates["airDateReminderEnabled"] = false
                 updates["watchedOrder"] = (item.watchedOrder ?: nextWatchedOrder).coerceAtLeast(1)
                 updates["completedAt"] = FieldValue.serverTimestamp()
             } else {
@@ -889,6 +917,7 @@ class MediaRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                     if (targetBucket == MediaBucket.WATCHED) {
+                        updates["airDateReminderEnabled"] = false
                         updates["watchedOrder"] = (item.watchedOrder ?: orderCursor++).coerceAtLeast(1)
                         updates["completedAt"] = FieldValue.serverTimestamp()
                     } else {

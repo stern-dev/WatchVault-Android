@@ -42,12 +42,16 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,6 +68,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerDefaults
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -103,7 +110,7 @@ import com.example.ui.theme.VaultThemePreset
 import com.example.ui.theme.paletteForPreset
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     userEmail: String?,
@@ -111,6 +118,8 @@ fun SettingsScreen(
     includeSpecials: Boolean,
     autoCheckReleases: Boolean,
     releaseNotificationsEnabled: Boolean,
+    reminderHour: Int = 9,
+    reminderMinute: Int = 0,
     pinLockEnabled: Boolean,
     biometricEnabled: Boolean,
     selectedTheme: VaultThemePreset,
@@ -124,6 +133,7 @@ fun SettingsScreen(
     onToggleSpecials: (Boolean) -> Unit,
     onToggleAutoCheckReleases: (Boolean) -> Unit,
     onToggleReleaseNotifications: (Boolean) -> Unit,
+    onUpdateReminderTime: (Int, Int) -> Unit = { _, _ -> },
     onSendTestNotification: () -> Unit,
     onTogglePinLock: (Boolean) -> Unit,
     onToggleBiometric: (Boolean) -> Unit,
@@ -142,6 +152,7 @@ fun SettingsScreen(
 
     var showPinDialog by remember { mutableStateOf(false) }
     var showRegionDialog by remember { mutableStateOf(false) }
+    var showReminderTimeDialog by remember { mutableStateOf(false) }
     var newTagInput by remember { mutableStateOf("") }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -487,6 +498,88 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(14.dp))
+                val activeTimeLabel = ReleaseNotificationHelper.formatTimeLabel(reminderHour, reminderMinute)
+                val presetHours = remember { listOf(8, 9, 12, 18, 20) }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Air-Day Calendar Alert Time",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = VaultTextPrimary
+                            )
+                            Text(
+                                text = "Armed calendar reminders fire on the air date at this local time.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VaultTextSecondary
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = VaultIndigo.copy(alpha = 0.2f),
+                            border = BorderStroke(1.dp, VaultIndigo.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = activeTimeLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = VaultTextPrimary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        presetHours.forEach { presetHour ->
+                            val selected = reminderHour == presetHour && reminderMinute == 0
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onUpdateReminderTime(presetHour, 0) },
+                                label = {
+                                    Text(ReleaseNotificationHelper.formatTimeLabel(presetHour, 0))
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = VaultCrimson,
+                                    selectedLabelColor = VaultTextPrimary,
+                                    containerColor = VaultSurfaceElevated,
+                                    labelColor = VaultTextSecondary
+                                ),
+                                modifier = Modifier.testTag("reminder_hour_preset_$presetHour")
+                            )
+                        }
+                        val isCustom = reminderMinute != 0 || reminderHour !in presetHours
+                        FilterChip(
+                            selected = isCustom,
+                            onClick = { showReminderTimeDialog = true },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Schedule,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(if (isCustom) activeTimeLabel else "Custom…")
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = VaultIndigo,
+                                selectedLabelColor = VaultTextPrimary,
+                                containerColor = VaultSurfaceElevated,
+                                labelColor = VaultTextSecondary
+                            ),
+                            modifier = Modifier.testTag("reminder_hour_custom")
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
                 val activeRegionLabel = if (streamingRegion.isBlank()) {
                     "Auto (Detected: $resolvedStreamingRegion)"
                 } else {
@@ -669,6 +762,58 @@ fun SettingsScreen(
                 showRegionDialog = false
             },
             onDismiss = { showRegionDialog = false }
+        )
+    }
+
+    if (showReminderTimeDialog) {
+        val pickerState = rememberTimePickerState(
+            initialHour = reminderHour.coerceIn(0, 23),
+            initialMinute = reminderMinute.coerceIn(0, 59),
+            is24Hour = false
+        )
+        AlertDialog(
+            onDismissRequest = { showReminderTimeDialog = false },
+            containerColor = frostedDialogContainerColor(),
+            title = { Text("Pick Air-Day Alert Time", color = VaultTextPrimary) },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    TimePicker(
+                        state = pickerState,
+                        colors = TimePickerDefaults.colors(
+                            clockDialColor = VaultSurfaceElevated,
+                            selectorColor = VaultCrimson,
+                            containerColor = VaultSurfaceElevated,
+                            timeSelectorSelectedContainerColor = VaultCrimson.copy(alpha = 0.25f),
+                            timeSelectorSelectedContentColor = VaultTextPrimary,
+                            timeSelectorUnselectedContainerColor = VaultSurfaceElevated,
+                            timeSelectorUnselectedContentColor = VaultTextSecondary
+                        )
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateReminderTime(pickerState.hour, pickerState.minute)
+                        showReminderTimeDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = VaultCrimson,
+                        contentColor = VaultTextPrimary
+                    ),
+                    modifier = Modifier.testTag("confirm_custom_reminder_time")
+                ) {
+                    Text("Save Time")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReminderTimeDialog = false }) {
+                    Text("Cancel", color = VaultTextSecondary)
+                }
+            }
         )
     }
 }

@@ -96,6 +96,10 @@
           "type": "boolean",
           "description": "True when a new season or sequel is detected."
         },
+        "airDateReminderEnabled": {
+          "type": "boolean",
+          "description": "True when exact-day push notifications are armed for this title."
+        },
         "pinned": {
           "type": "boolean",
           "description": "True when pinned to top in Up Next queue."

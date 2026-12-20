@@ -31,10 +31,13 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.filled.Upcoming
+import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import com.example.notifications.ReleaseNotificationHelper
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -301,8 +304,11 @@ fun WaitingReleaseCalendarView(
     returningWatchingItems: List<MediaItem>,
     selectionMode: Boolean,
     selectedItemIds: Set<String>,
+    reminderHour: Int = 9,
+    reminderMinute: Int = 0,
     onToggleSelection: (String) -> Unit,
     onOpenQuickActions: (CalendarReleaseEntry) -> Unit,
+    onToggleReminder: (MediaItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val schedule = remember(waitingItems, returningWatchingItems) {
@@ -536,6 +542,8 @@ fun WaitingReleaseCalendarView(
                     entry = entry,
                     selectionMode = selectionMode,
                     isSelected = selectedItemIds.contains(entry.item.id),
+                    reminderHour = reminderHour,
+                    reminderMinute = reminderMinute,
                     onClick = {
                         if (selectionMode && !entry.isFromWatching) {
                             onToggleSelection(entry.item.id)
@@ -549,7 +557,8 @@ fun WaitingReleaseCalendarView(
                         } else {
                             onOpenQuickActions(entry)
                         }
-                    }
+                    },
+                    onToggleReminder = { onToggleReminder(entry.item) }
                 )
             }
         }
@@ -607,6 +616,8 @@ fun WaitingReleaseCalendarView(
                         entry = entry,
                         selectionMode = selectionMode,
                         isSelected = selectedItemIds.contains(entry.item.id),
+                        reminderHour = reminderHour,
+                        reminderMinute = reminderMinute,
                         onClick = {
                             if (selectionMode && !entry.isFromWatching) {
                                 onToggleSelection(entry.item.id)
@@ -624,7 +635,8 @@ fun WaitingReleaseCalendarView(
                             } else {
                                 onOpenQuickActions(entry)
                             }
-                        }
+                        },
+                        onToggleReminder = { onToggleReminder(entry.item) }
                     )
                 }
 
@@ -642,6 +654,8 @@ fun WaitingReleaseCalendarView(
                             entry = entry,
                             selectionMode = selectionMode,
                             isSelected = selectedItemIds.contains(entry.item.id),
+                            reminderHour = reminderHour,
+                            reminderMinute = reminderMinute,
                             onClick = {
                                 if (selectionMode && !entry.isFromWatching) {
                                     onToggleSelection(entry.item.id)
@@ -655,7 +669,8 @@ fun WaitingReleaseCalendarView(
                                 } else {
                                     onOpenQuickActions(entry)
                                 }
-                            }
+                            },
+                            onToggleReminder = { onToggleReminder(entry.item) }
                         )
                     }
                 }
@@ -919,8 +934,11 @@ private fun CalendarReleaseCard(
     entry: CalendarReleaseEntry,
     selectionMode: Boolean,
     isSelected: Boolean,
+    reminderHour: Int,
+    reminderMinute: Int,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    onToggleReminder: () -> Unit
 ) {
     val item = entry.item
     val haptic = LocalHapticFeedback.current
@@ -949,6 +967,7 @@ private fun CalendarReleaseCard(
         tintColor = if (isSelected) VaultCrimson else null,
         borderOverride = when {
             isSelected -> glassSpecularBorder(width = 2.dp, accentGlow = VaultCrimson)
+            item.airDateReminderEnabled -> glassSpecularBorder(width = 1.dp, accentGlow = VaultAmber.copy(alpha = 0.65f))
             entry.isFromWatching -> glassSpecularBorder(width = 1.dp, accentGlow = VaultIndigoSoft.copy(alpha = 0.55f))
             else -> null
         }
@@ -996,20 +1015,28 @@ private fun CalendarReleaseCard(
                         containerColor = badgeColor.copy(alpha = 0.2f),
                         contentColor = badgeColor
                     )
-                    PillBadge(
-                        text = if (entry.isFromWatching) "Watching" else "Waiting",
-                        containerColor = if (entry.isFromWatching) {
-                            VaultIndigo.copy(alpha = 0.22f)
+                    if (item.airDateReminderEnabled) {
+                        val alertText = if (entry.dayKey != null) {
+                            "Alert ${ReleaseNotificationHelper.formatTimeLabel(reminderHour, reminderMinute)}"
                         } else {
-                            VaultSurface.copy(alpha = 0.8f)
-                        },
-                        contentColor = if (entry.isFromWatching) VaultIndigoSoft else VaultTextSecondary
-                    )
-                    PillBadge(
-                        text = item.category,
-                        containerColor = VaultGlassSpecularStart.copy(alpha = 0.14f),
-                        contentColor = VaultTextMuted
-                    )
+                            "Armed (TBA)"
+                        }
+                        PillBadge(
+                            text = alertText,
+                            containerColor = VaultAmber.copy(alpha = 0.22f),
+                            contentColor = VaultAmber
+                        )
+                    } else {
+                        PillBadge(
+                            text = if (entry.isFromWatching) "Watching" else "Waiting",
+                            containerColor = if (entry.isFromWatching) {
+                                VaultIndigo.copy(alpha = 0.22f)
+                            } else {
+                                VaultSurface.copy(alpha = 0.8f)
+                            },
+                            contentColor = if (entry.isFromWatching) VaultIndigoSoft else VaultTextSecondary
+                        )
+                    }
                 }
             }
 
@@ -1020,6 +1047,29 @@ private fun CalendarReleaseCard(
                     tint = if (isSelected) VaultCrimson else VaultTextMuted,
                     modifier = Modifier.size(24.dp)
                 )
+            } else {
+                IconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleReminder()
+                    },
+                    modifier = Modifier.testTag("calendar_reminder_toggle_${item.tmdbId}")
+                ) {
+                    Icon(
+                        imageVector = if (item.airDateReminderEnabled) {
+                            Icons.Filled.NotificationsActive
+                        } else {
+                            Icons.Outlined.NotificationsNone
+                        },
+                        contentDescription = if (item.airDateReminderEnabled) {
+                            "Turn off release reminder for ${item.title}"
+                        } else {
+                            "Notify on air date for ${item.title}"
+                        },
+                        tint = if (item.airDateReminderEnabled) VaultAmber else VaultTextMuted,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         }
     }

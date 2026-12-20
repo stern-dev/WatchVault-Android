@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -50,8 +51,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class MainActivity : FragmentActivity() {
+    private var deepLinkBucket by mutableStateOf<String?>(null)
+    private var deepLinkItemId by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        extractNotificationDeepLink(intent)
         configureAppCheck(this, intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -72,14 +77,40 @@ class MainActivity : FragmentActivity() {
             }
 
             WatchVaultTheme(themePreset = themePreset) {
-                AppContent(prefsRepo)
+                AppContent(
+                    preferencesRepository = prefsRepo,
+                    deepLinkBucket = deepLinkBucket,
+                    deepLinkItemId = deepLinkItemId,
+                    onConsumeDeepLink = {
+                        deepLinkBucket = null
+                        deepLinkItemId = null
+                    }
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractNotificationDeepLink(intent)
+    }
+
+    private fun extractNotificationDeepLink(intent: Intent?) {
+        val bucket = intent?.getStringExtra(ReleaseNotificationHelper.EXTRA_OPEN_BUCKET)
+        val itemId = intent?.getStringExtra(ReleaseNotificationHelper.EXTRA_OPEN_ITEM_ID)
+        if (!bucket.isNullOrBlank()) deepLinkBucket = bucket
+        if (!itemId.isNullOrBlank()) deepLinkItemId = itemId
     }
 }
 
 @Composable
-fun AppContent(preferencesRepository: UserPreferencesRepository) {
+fun AppContent(
+    preferencesRepository: UserPreferencesRepository,
+    deepLinkBucket: String? = null,
+    deepLinkItemId: String? = null,
+    onConsumeDeepLink: () -> Unit = {}
+) {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
     DisposableEffect(Unit) {
@@ -103,7 +134,10 @@ fun AppContent(preferencesRepository: UserPreferencesRepository) {
             AuthenticatedVaultRoot(
                 currentUserId = uid,
                 userEmail = user.email,
-                preferencesRepository = preferencesRepository
+                preferencesRepository = preferencesRepository,
+                deepLinkBucket = deepLinkBucket,
+                deepLinkItemId = deepLinkItemId,
+                onConsumeDeepLink = onConsumeDeepLink
             )
         }
     }
@@ -113,7 +147,10 @@ fun AppContent(preferencesRepository: UserPreferencesRepository) {
 private fun AuthenticatedVaultRoot(
     currentUserId: String,
     userEmail: String?,
-    preferencesRepository: UserPreferencesRepository
+    preferencesRepository: UserPreferencesRepository,
+    deepLinkBucket: String? = null,
+    deepLinkItemId: String? = null,
+    onConsumeDeepLink: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -171,6 +208,9 @@ private fun AuthenticatedVaultRoot(
         HomeShell(
             viewModel = viewModel,
             userEmail = userEmail,
+            deepLinkBucket = deepLinkBucket,
+            deepLinkItemId = deepLinkItemId,
+            onConsumeDeepLink = onConsumeDeepLink,
             onLockNow = { hasUnlockedThisSession = false },
             onSignOut = {
                 signOut(credentialManager = credentialManager, scope = scope)

@@ -20,6 +20,7 @@ import com.example.model.MediaCategory
 import com.example.model.MediaItem
 import com.example.model.SeasonNote
 import com.example.model.SyncedPreferences
+import com.example.notifications.AirDateReminderScheduler
 import com.example.notifications.ReleaseCheckWorker
 import com.example.notifications.ReleaseNotificationHelper
 import com.example.ui.components.HydratedAiPick
@@ -131,6 +132,20 @@ class WatchVaultViewModel(
             initialValue = false
         )
 
+    val reminderHour: StateFlow<Int> = preferencesRepository.reminderHour
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UserPreferencesRepository.DEFAULT_REMINDER_HOUR
+        )
+
+    val reminderMinute: StateFlow<Int> = preferencesRepository.reminderMinute
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UserPreferencesRepository.DEFAULT_REMINDER_MINUTE
+        )
+
     val sourceTags: StateFlow<List<String>> = syncedPreferences
         .map { it.sourceTags.ifEmpty { SyncedPreferences.DEFAULT_TAGS } }
         .stateIn(
@@ -199,6 +214,12 @@ class WatchVaultViewModel(
                             WidgetSnapshotStore.syncFromItemsAndRefresh(
                                 context = preferencesRepository.appContext,
                                 items = itemsSnapshot
+                            )
+                            AirDateReminderScheduler.reconcileAll(
+                                context = preferencesRepository.appContext,
+                                items = itemsSnapshot,
+                                reminderHour = reminderHour.value,
+                                reminderMinute = reminderMinute.value
                             )
                             if (shouldScheduleWork) {
                                 ReleaseCheckWorker.schedulePeriodic(preferencesRepository.appContext)
@@ -894,6 +915,9 @@ class WatchVaultViewModel(
                 nextWatchedOrder = nextWatchedOrder(),
                 resetToStart = resetToStart
             ).onSuccess {
+                if (targetBucket == MediaBucket.WATCHED) {
+                    AirDateReminderScheduler.cancelForItem(preferencesRepository.appContext, item.id)
+                }
                 _events.emit(VaultEvent.Message("Moved \"${item.title}\" to ${targetBucket.label}"))
             }.onFailure { err ->
                 _events.emit(VaultEvent.Message(err.localizedMessage ?: "Failed to move item"))
@@ -905,11 +929,65 @@ class WatchVaultViewModel(
         viewModelScope.launch {
             mediaRepository.deleteItem(currentUserId, item.id)
                 .onSuccess {
+                    AirDateReminderScheduler.cancelForItem(preferencesRepository.appContext, item.id)
                     _events.emit(VaultEvent.Message("Removed \"${item.title}\" from vault"))
                 }
                 .onFailure { err ->
                     _events.emit(VaultEvent.Message(err.localizedMessage ?: "Failed to remove item"))
                 }
+        }
+    }
+
+    fun toggleAirDateReminder(item: MediaItem) {
+        val newEnabled = !item.airDateReminderEnabled
+        viewModelScope.launch {
+            mediaRepository.setAirDateReminder(currentUserId, item.id, newEnabled)
+                .onSuccess {
+                    val appCtx = preferencesRepository.appContext
+                    if (newEnabled) {
+                        ReleaseNotificationHelper.ensureChannel(appCtx)
+                        val hour = reminderHour.value
+                        val minute = reminderMinute.value
+                        val scheduled = AirDateReminderScheduler.scheduleForItem(
+                            context = appCtx,
+                            item = item.copy(airDateReminderEnabled = true),
+                            reminderHour = hour,
+                            reminderMinute = minute,
+                            triggerIfDueOrPast = true
+                        )
+                        val timeLabel = ReleaseNotificationHelper.formatTimeLabel(hour, minute)
+                        val datePart = item.nextReleaseDate?.takeIf { it.length >= 10 }?.take(10)
+                        val msg = if (scheduled && datePart != null) {
+                            "Reminder set for ${item.title} on $datePart at $timeLabel"
+                        } else {
+                            "Reminder armed for ${item.title} — will notify when TMDB sets a date"
+                        }
+                        _events.emit(VaultEvent.Message(msg))
+                    } else {
+                        AirDateReminderScheduler.cancelForItem(appCtx, item.id)
+                        preferencesRepository.clearAirDateFired(item.id)
+                        _events.emit(VaultEvent.Message("Release reminder off for \"${item.title}\""))
+                    }
+                }
+                .onFailure { err ->
+                    _events.emit(VaultEvent.Message(err.localizedMessage ?: "Failed to update reminder"))
+                }
+        }
+    }
+
+    fun setReminderTime(hour: Int, minute: Int) {
+        val cleanHour = hour.coerceIn(0, 23)
+        val cleanMinute = minute.coerceIn(0, 59)
+        viewModelScope.launch {
+            preferencesRepository.setReminderTime(cleanHour, cleanMinute)
+            AirDateReminderScheduler.reconcileAll(
+                context = preferencesRepository.appContext,
+                items = currentItems(),
+                reminderHour = cleanHour,
+                reminderMinute = cleanMinute
+            )
+            val label = ReleaseNotificationHelper.formatTimeLabel(cleanHour, cleanMinute)
+            _events.emit(VaultEvent.Message("Air-day alerts scheduled for $label"))
         }
     }
 
@@ -1128,6 +1206,9 @@ class WatchVaultViewModel(
                 targetBucket = targetBucket,
                 startingWatchedOrder = nextWatchedOrder()
             ).onSuccess { count ->
+                if (targetBucket == MediaBucket.WATCHED) {
+                    targets.forEach { AirDateReminderScheduler.cancelForItem(preferencesRepository.appContext, it.id) }
+                }
                 _selectedItemIds.value = emptySet()
                 _events.emit(VaultEvent.Message("Moved $count title(s) to ${targetBucket.label}"))
             }.onFailure { err ->
@@ -1181,6 +1262,7 @@ class WatchVaultViewModel(
         viewModelScope.launch {
             mediaRepository.batchDeleteItems(currentUserId, ids)
                 .onSuccess { count ->
+                    ids.forEach { AirDateReminderScheduler.cancelForItem(preferencesRepository.appContext, it) }
                     _selectedItemIds.value = emptySet()
                     _events.emit(VaultEvent.Message("Removed $count title(s) from vault"))
                 }
