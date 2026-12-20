@@ -133,6 +133,8 @@ fun HomeShell(
     val reminderHour by viewModel.reminderHour.collectAsStateWithLifecycle()
     val reminderMinute by viewModel.reminderMinute.collectAsStateWithLifecycle()
     val isCheckingReleases by viewModel.isCheckingReleases.collectAsStateWithLifecycle()
+    val isTestingAirDateReminder by viewModel.isTestingAirDateReminder.collectAsStateWithLifecycle()
+    val airDateTestStatus by viewModel.airDateTestStatus.collectAsStateWithLifecycle()
     val richDetailState by viewModel.richDetailState.collectAsStateWithLifecycle()
     val aiPicksState by viewModel.aiPicksState.collectAsStateWithLifecycle()
     val selectedItemIds by viewModel.selectedItemIds.collectAsStateWithLifecycle()
@@ -214,6 +216,9 @@ fun HomeShell(
     }
     val waitingUpdateCount = remember(waitingItems) {
         waitingItems.count { it.hasNewUpdate }
+    }
+    val armedReminderCount = remember(allItems) {
+        allItems.count { it.airDateReminderEnabled && it.bucket != MediaBucket.WATCHED.value }
     }
     val activeDetailItem = detailItemId?.let { targetId ->
         allItems.firstOrNull { it.id == targetId }
@@ -964,6 +969,9 @@ fun HomeShell(
             releaseNotificationsEnabled = releaseNotificationsEnabled,
             reminderHour = reminderHour,
             reminderMinute = reminderMinute,
+            armedReminderCount = armedReminderCount,
+            isTestingAirDateReminder = isTestingAirDateReminder,
+            airDateTestStatus = airDateTestStatus,
             pinLockEnabled = pinLockEnabled ?: true,
             biometricEnabled = biometricEnabled,
             selectedTheme = themePreset,
@@ -978,6 +986,7 @@ fun HomeShell(
             onToggleAutoCheckReleases = viewModel::setAutoCheckReleases,
             onToggleReleaseNotifications = viewModel::setReleaseNotificationsEnabled,
             onUpdateReminderTime = viewModel::setReminderTime,
+            onTestAirDateReminder = viewModel::sendTestAirDateReminder,
             onSendTestNotification = viewModel::sendTestReleaseNotification,
             onTogglePinLock = viewModel::setPinLockEnabled,
             onToggleBiometric = viewModel::setBiometricEnabled,

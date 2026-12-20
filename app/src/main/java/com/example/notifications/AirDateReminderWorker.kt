@@ -9,6 +9,7 @@ import com.example.data.firestore.MediaRepository
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.tmdb.TmdbService
 import com.example.model.MediaBucket
+import com.example.model.MediaItem
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.flow.first
@@ -23,6 +24,7 @@ class AirDateReminderWorker(
             ?: return Result.success()
         val scheduledDate = inputData.getString(KEY_SCHEDULED_DATE)?.takeIf { it.length >= 10 }?.take(10)
             ?: return Result.success()
+        val isTestVerification = inputData.getBoolean(KEY_IS_TEST_VERIFICATION, false)
 
         val user = Firebase.auth.currentUser ?: return Result.success()
         val uid = user.uid
@@ -33,8 +35,30 @@ class AirDateReminderWorker(
         val tmdbService = TmdbService()
 
         val items = mediaRepo.fetchMediaItemsOnce(uid).getOrElse { err ->
-            Log.w(TAG, "Failed fetching items for reminder $itemId", err)
-            return Result.retry()
+            if (isTestVerification) {
+                emptyList()
+            } else {
+                Log.w(TAG, "Failed fetching items for reminder $itemId", err)
+                return Result.retry()
+            }
+        }
+
+        if (isTestVerification) {
+            val matchedItem = items.firstOrNull { it.id == itemId } ?: MediaItem(
+                id = "test_preview",
+                title = inputData.getString(KEY_TEST_TITLE)?.takeIf { it.isNotBlank() }
+                    ?: "Sample Season Premiere",
+                mediaType = inputData.getString(KEY_TEST_MEDIA_TYPE)?.takeIf { it.isNotBlank() }
+                    ?: "tv",
+                sequelInfo = "Scheduled push notification pipeline verified for $scheduledDate."
+            )
+            val posted = ReleaseNotificationHelper.notifyExactAirDate(
+                context = applicationContext,
+                item = matchedItem,
+                airDateIso = scheduledDate,
+                isTest = true
+            )
+            return if (posted) Result.success() else Result.failure()
         }
 
         val item = items.firstOrNull { it.id == itemId } ?: return Result.success()
@@ -119,5 +143,8 @@ class AirDateReminderWorker(
         const val KEY_SCHEDULED_DATE = "scheduled_date"
         const val KEY_REMINDER_HOUR = "reminder_hour"
         const val KEY_REMINDER_MINUTE = "reminder_minute"
+        const val KEY_IS_TEST_VERIFICATION = "is_test_verification"
+        const val KEY_TEST_TITLE = "test_title"
+        const val KEY_TEST_MEDIA_TYPE = "test_media_type"
     }
 }

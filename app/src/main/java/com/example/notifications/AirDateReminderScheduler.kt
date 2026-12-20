@@ -11,6 +11,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 object AirDateReminderScheduler {
@@ -106,6 +107,38 @@ object AirDateReminderScheduler {
         return true
     }
 
+    /**
+     * Enqueues a 1-second delayed WorkManager job through [AirDateReminderWorker] to verify
+     * that scheduled air-day push notifications fire cleanly without mutating Firestore state.
+     */
+    fun enqueueTestAirDateReminder(
+        context: Context,
+        sampleItem: MediaItem?
+    ): UUID {
+        val scheduledDate = sampleItem?.nextReleaseDate?.takeIf { it.length >= 10 }?.take(10)
+            ?: todayIso()
+        val input = Data.Builder()
+            .putString(AirDateReminderWorker.KEY_ITEM_ID, sampleItem?.id ?: "test_preview")
+            .putString(AirDateReminderWorker.KEY_SCHEDULED_DATE, scheduledDate)
+            .putBoolean(AirDateReminderWorker.KEY_IS_TEST_VERIFICATION, true)
+            .putString(AirDateReminderWorker.KEY_TEST_TITLE, sampleItem?.title ?: "Sample Season Premiere")
+            .putString(AirDateReminderWorker.KEY_TEST_MEDIA_TYPE, sampleItem?.mediaType ?: "tv")
+            .build()
+
+        val request = OneTimeWorkRequestBuilder<AirDateReminderWorker>()
+            .setInitialDelay(1, TimeUnit.SECONDS)
+            .setInputData(input)
+            .addTag(TAG_AIR_DATE_TEST_WORK)
+            .build()
+
+        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+            UNIQUE_TEST_WORK_NAME,
+            ExistingWorkPolicy.REPLACE,
+            request
+        )
+        return request.id
+    }
+
     fun cancelForItem(context: Context, itemId: String) {
         if (itemId.isBlank()) return
         WorkManager.getInstance(context.applicationContext).cancelUniqueWork(uniqueWorkName(itemId))
@@ -133,4 +166,6 @@ object AirDateReminderScheduler {
     }
 
     private const val TAG_AIR_DATE_WORK = "watchvault_airdate_reminders"
+    private const val TAG_AIR_DATE_TEST_WORK = "watchvault_airdate_test"
+    private const val UNIQUE_TEST_WORK_NAME = "watchvault_airdate_test_verification"
 }

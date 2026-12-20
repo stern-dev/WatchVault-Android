@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -120,6 +121,9 @@ fun SettingsScreen(
     releaseNotificationsEnabled: Boolean,
     reminderHour: Int = 9,
     reminderMinute: Int = 0,
+    armedReminderCount: Int = 0,
+    isTestingAirDateReminder: Boolean = false,
+    airDateTestStatus: String? = null,
     pinLockEnabled: Boolean,
     biometricEnabled: Boolean,
     selectedTheme: VaultThemePreset,
@@ -134,6 +138,7 @@ fun SettingsScreen(
     onToggleAutoCheckReleases: (Boolean) -> Unit,
     onToggleReleaseNotifications: (Boolean) -> Unit,
     onUpdateReminderTime: (Int, Int) -> Unit = { _, _ -> },
+    onTestAirDateReminder: () -> Unit = {},
     onSendTestNotification: () -> Unit,
     onTogglePinLock: (Boolean) -> Unit,
     onToggleBiometric: (Boolean) -> Unit,
@@ -153,15 +158,24 @@ fun SettingsScreen(
     var showPinDialog by remember { mutableStateOf(false) }
     var showRegionDialog by remember { mutableStateOf(false) }
     var showReminderTimeDialog by remember { mutableStateOf(false) }
+    var pendingAirDateTest by remember { mutableStateOf(false) }
     var newTagInput by remember { mutableStateOf("") }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        val runAirDateTest = pendingAirDateTest
+        pendingAirDateTest = false
         if (granted) {
-            onToggleReleaseNotifications(true)
+            if (runAirDateTest) {
+                onTestAirDateReminder()
+            } else {
+                onToggleReleaseNotifications(true)
+            }
         } else {
-            onToggleReleaseNotifications(false)
+            if (!runAirDateTest) {
+                onToggleReleaseNotifications(false)
+            }
             scope.launch {
                 snackbarHostState.showSnackbar("Notification permission denied. Enable it in Android Settings to receive release alerts.")
             }
@@ -576,6 +590,63 @@ fun SettingsScreen(
                                 labelColor = VaultTextSecondary
                             ),
                             modifier = Modifier.testTag("reminder_hour_custom")
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            if (ReleaseNotificationHelper.hasNotificationPermission(context)) {
+                                onTestAirDateReminder()
+                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                pendingAirDateTest = true
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                onTestAirDateReminder()
+                            }
+                        },
+                        enabled = !isTestingAirDateReminder,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("test_air_date_reminder_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, VaultIndigo.copy(alpha = 0.55f))
+                    ) {
+                        if (isTestingAirDateReminder) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = VaultIndigo,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Running Scheduled Check…", color = VaultTextPrimary)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.NotificationsActive,
+                                contentDescription = null,
+                                tint = VaultIndigo,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (armedReminderCount > 0) {
+                                    "Test Air-Day Reminder ($armedReminderCount armed)"
+                                } else {
+                                    "Test Air-Day Reminder"
+                                },
+                                color = VaultTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (!airDateTestStatus.isNullOrBlank()) {
+                        Text(
+                            text = airDateTestStatus,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (airDateTestStatus.startsWith("Verified")) VaultIndigo else VaultTextSecondary,
+                            modifier = Modifier.testTag("air_date_test_status_text")
                         )
                     }
                 }

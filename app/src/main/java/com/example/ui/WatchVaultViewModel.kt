@@ -3,6 +3,8 @@ package com.example.ui
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import com.example.data.ai.AiPickMood
 import com.example.data.ai.AiRecommendationService
 import com.example.data.backup.BackupService
@@ -192,6 +194,12 @@ class WatchVaultViewModel(
 
     private val _isCheckingReleases = MutableStateFlow(false)
     val isCheckingReleases: StateFlow<Boolean> = _isCheckingReleases.asStateFlow()
+
+    private val _isTestingAirDateReminder = MutableStateFlow(false)
+    val isTestingAirDateReminder: StateFlow<Boolean> = _isTestingAirDateReminder.asStateFlow()
+
+    private val _airDateTestStatus = MutableStateFlow<String?>(null)
+    val airDateTestStatus: StateFlow<String?> = _airDateTestStatus.asStateFlow()
 
     private val _events = MutableSharedFlow<VaultEvent>()
     val events = _events.asSharedFlow()
@@ -1179,6 +1187,55 @@ class WatchVaultViewModel(
                     if (posted) "Release alert sent to notification shade" else "Grant notification permission first"
                 )
             )
+        }
+    }
+
+    fun sendTestAirDateReminder() {
+        if (_isTestingAirDateReminder.value) return
+        viewModelScope.launch {
+            val appCtx = preferencesRepository.appContext
+            ReleaseNotificationHelper.ensureChannel(appCtx)
+
+            val all = currentItems()
+            val sampleItem = all
+                .filter { it.airDateReminderEnabled && it.bucket != MediaBucket.WATCHED.value }
+                .sortedBy { it.nextReleaseDate ?: "9999-12-31" }
+                .firstOrNull()
+                ?: all.firstOrNull {
+                    it.bucket == MediaBucket.WAITING.value ||
+                        (it.bucket == MediaBucket.WATCHING.value && it.isReturningTvSeries())
+                }
+                ?: all.firstOrNull()
+
+            val targetTitle = sampleItem?.title ?: "Sample Season Premiere"
+            _isTestingAirDateReminder.value = true
+            _airDateTestStatus.value = "Scheduling WorkManager check for \"$targetTitle\"…"
+
+            try {
+                val workId = AirDateReminderScheduler.enqueueTestAirDateReminder(appCtx, sampleItem)
+                val finalInfo = WorkManager.getInstance(appCtx)
+                    .getWorkInfoByIdFlow(workId)
+                    .collect { info ->
+                        if (info != null && info.state.isFinished) {
+                            val resultMsg = if (info.state == WorkInfo.State.SUCCEEDED) {
+                                "Verified: Air-day push reminder delivered for \"$targetTitle\""
+                            } else {
+                                "Test failed: enable notifications for WatchVault in Android Settings"
+                            }
+                            _airDateTestStatus.value = resultMsg
+                            _isTestingAirDateReminder.value = false
+                            _events.emit(VaultEvent.Message(resultMsg))
+                            throw CancellationException("Work finished")
+                        }
+                    }
+                @Suppress("UNUSED_VARIABLE")
+                val done = finalInfo
+            } catch (_: CancellationException) {
+                // Normal completion exit from WorkInfo flow collection
+            } catch (e: Exception) {
+                _airDateTestStatus.value = e.localizedMessage ?: "Failed to schedule test reminder"
+                _isTestingAirDateReminder.value = false
+            }
         }
     }
 

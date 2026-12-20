@@ -133,7 +133,8 @@ object ReleaseNotificationHelper {
     fun notifyExactAirDate(
         context: Context,
         item: MediaItem,
-        airDateIso: String
+        airDateIso: String,
+        isTest: Boolean = false
     ): Boolean {
         if (!hasNotificationPermission(context)) return false
         ensureChannel(context)
@@ -142,7 +143,9 @@ object ReleaseNotificationHelper {
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_OPEN_BUCKET, MediaBucket.WAITING.value)
-            putExtra(EXTRA_OPEN_ITEM_ID, item.id)
+            if (item.id.isNotBlank() && item.id != "test_preview") {
+                putExtra(EXTRA_OPEN_ITEM_ID, item.id)
+            }
         }
         val contentPendingIntent = PendingIntent.getActivity(
             context,
@@ -151,10 +154,11 @@ object ReleaseNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val titlePrefix = if (isTest) "Test Alert • " else ""
         val titleText = if (item.mediaType == "tv") {
-            "Airing Today: ${item.title}"
+            "${titlePrefix}Airing Today: ${item.title}"
         } else {
-            "Releasing Today: ${item.title}"
+            "${titlePrefix}Releasing Today: ${item.title}"
         }
 
         val bodyText = buildString {
@@ -167,6 +171,9 @@ object ReleaseNotificationHelper {
             append(detail)
             if (item.isReturningTvSeries()) {
                 append(" Next TMDB air date will auto-arm afterward.")
+            }
+            if (isTest) {
+                append(" (Scheduled reminder verification)")
             }
         }
 
