@@ -49,6 +49,7 @@ data class TmdbTvDetailsResponse(
     @Json(name = "vote_average") val voteAverage: Double? = null,
     val status: String? = null,
     @Json(name = "next_episode_to_air") val nextEpisodeToAir: TmdbEpisodeSummary? = null,
+    @Json(name = "last_episode_to_air") val lastEpisodeToAir: TmdbEpisodeSummary? = null,
     val seasons: List<TmdbSeasonSummary> = emptyList(),
     val genres: List<TmdbGenre> = emptyList(),
     val videos: TmdbVideosResponse? = null,
@@ -61,7 +62,8 @@ data class TmdbTvDetailsResponse(
 data class TmdbEpisodeSummary(
     @Json(name = "season_number") val seasonNumber: Int? = null,
     @Json(name = "episode_number") val episodeNumber: Int? = null,
-    @Json(name = "air_date") val airDate: String? = null
+    @Json(name = "air_date") val airDate: String? = null,
+    val runtime: Int? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -215,7 +217,8 @@ data class TmdbResolvedDetails(
     val collectionName: String?,
     val sequelInfo: String?,
     val hasReleasedSequel: Boolean,
-    val genres: List<String> = emptyList()
+    val genres: List<String> = emptyList(),
+    val runtimeMinutes: Int = 0
 )
 
 data class TmdbFranchisePart(
@@ -427,7 +430,8 @@ class TmdbService(
                     "Next: S${s.toString().padStart(2, '0')}E${e.toString().padStart(2, '0')} ($date)"
                 },
                 hasReleasedSequel = false,
-                genres = tv.genres.mapNotNull { it.name?.trim()?.takeIf { n -> n.isNotBlank() } }.distinct().take(20)
+                genres = tv.genres.mapNotNull { it.name?.trim()?.takeIf { n -> n.isNotBlank() } }.distinct().take(20),
+                runtimeMinutes = (tv.episodeRunTime.firstOrNull { it > 0 } ?: tv.lastEpisodeToAir?.runtime ?: 0).coerceIn(0, 1000)
             )
         } else {
             val movie = api.getMovieDetails(tmdbId = tmdbId, apiKey = key)
@@ -475,7 +479,8 @@ class TmdbService(
                 collectionName = collectionRef?.name,
                 sequelInfo = sequelSummary,
                 hasReleasedSequel = sequelReleased,
-                genres = movie.genres.mapNotNull { it.name?.trim()?.takeIf { n -> n.isNotBlank() } }.distinct().take(20)
+                genres = movie.genres.mapNotNull { it.name?.trim()?.takeIf { n -> n.isNotBlank() } }.distinct().take(20),
+                runtimeMinutes = (movie.runtime ?: 0).coerceIn(0, 1000)
             )
         }
     }
@@ -498,7 +503,7 @@ class TmdbService(
                 backdropUrl = tv.backdropPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" },
                 posterUrl = tv.posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w342$it" },
                 genres = tv.genres.mapNotNull { it.name?.takeIf { n -> n.isNotBlank() } },
-                runtimeMinutes = tv.episodeRunTime.firstOrNull { it > 0 },
+                runtimeMinutes = (tv.episodeRunTime.firstOrNull { it > 0 } ?: tv.lastEpisodeToAir?.runtime)?.takeIf { it > 0 },
                 tmdbScore = tv.voteAverage?.takeIf { it > 0.0 },
                 trailerYoutubeKey = pickBestYoutubeTrailerKey(tv.videos),
                 collectionName = null,

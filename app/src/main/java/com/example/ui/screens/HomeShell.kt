@@ -1,30 +1,34 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Search
@@ -39,19 +43,24 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,6 +74,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.MediaBucket
@@ -80,6 +90,8 @@ import com.example.ui.components.EditItemDialog
 import com.example.ui.components.EpisodePickerSheet
 import com.example.ui.components.FrostedHairlineDivider
 import com.example.ui.components.GlassSurface
+import com.example.ui.components.PlaylistsSheet
+import com.example.ui.components.TitleDetailContent
 import com.example.ui.components.TitleDetailSheet
 import com.example.ui.components.TmdbSearchOverlay
 import com.example.ui.components.VaultStatsSheet
@@ -88,6 +100,7 @@ import com.example.ui.components.frostedDialogContainerColor
 import com.example.ui.components.glassSpecularBorder
 import com.example.ui.theme.VaultCrimson
 import com.example.ui.theme.VaultEmerald
+import com.example.ui.theme.VaultGlassSpecularStart
 import com.example.ui.theme.VaultIndigo
 import com.example.ui.theme.VaultIndigoSoft
 import com.example.ui.theme.VaultTextMuted
@@ -105,6 +118,7 @@ fun HomeShell(
     val vaultState by viewModel.vaultState.collectAsStateWithLifecycle()
     val searchState by viewModel.searchState.collectAsStateWithLifecycle()
     val sourceTags by viewModel.sourceTags.collectAsStateWithLifecycle()
+    val customPlaylists by viewModel.customPlaylists.collectAsStateWithLifecycle()
     val includeSpecials by viewModel.includeSpecials.collectAsStateWithLifecycle()
     val autoCheckReleases by viewModel.autoCheckReleases.collectAsStateWithLifecycle()
     val pinLockEnabled by viewModel.pinLockEnabled.collectAsStateWithLifecycle()
@@ -117,16 +131,14 @@ fun HomeShell(
     val aiPicksState by viewModel.aiPicksState.collectAsStateWithLifecycle()
     val selectedItemIds by viewModel.selectedItemIds.collectAsStateWithLifecycle()
 
-    BackHandler(enabled = selectedItemIds.isNotEmpty()) {
-        viewModel.clearSelection()
-    }
-
     var selectedBucket by remember { mutableStateOf(MediaBucket.WATCHING) }
     var selectedCategory by remember { mutableStateOf<MediaCategory?>(null) }
+    var selectedPlaylist by remember { mutableStateOf<String?>(null) }
     var isSearchOpen by remember { mutableStateOf(false) }
     var isSettingsOpen by remember { mutableStateOf(false) }
     var isStatsOpen by remember { mutableStateOf(false) }
     var isAiPicksOpen by remember { mutableStateOf(false) }
+    var isPlaylistsOpen by remember { mutableStateOf(false) }
     var detailItemId by remember { mutableStateOf<String?>(null) }
     var editingItem by remember { mutableStateOf<MediaItem?>(null) }
     var episodePickerItem by remember { mutableStateOf<MediaItem?>(null) }
@@ -151,6 +163,16 @@ fun HomeShell(
     }
 
     val allItems = (vaultState as? VaultUiState.Success)?.items.orEmpty()
+    val mergedPlaylists = remember(customPlaylists, allItems) {
+        val list = mutableListOf<String>()
+        (customPlaylists + allItems.flatMap { it.playlists }).forEach { name ->
+            val clean = name.trim()
+            if (clean.isNotEmpty() && list.none { it.equals(clean, ignoreCase = true) }) {
+                list.add(clean)
+            }
+        }
+        list
+    }
     val watchingItems = remember(allItems) {
         allItems
             .filter { it.bucket == MediaBucket.WATCHING.value }
@@ -168,9 +190,119 @@ fun HomeShell(
     val waitingUpdateCount = remember(waitingItems) {
         waitingItems.count { it.hasNewUpdate }
     }
+    val activeDetailItem = detailItemId?.let { targetId ->
+        allItems.firstOrNull { it.id == targetId }
+    }
 
     AmbientGlassBackdrop {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 600.dp
+        val isSplitPane = maxWidth >= 840.dp
+
+        BackHandler(
+            enabled = selectedItemIds.isNotEmpty() || (isSplitPane && activeDetailItem != null)
+        ) {
+            if (selectedItemIds.isNotEmpty()) {
+                viewModel.clearSelection()
+            } else {
+                detailItemId = null
+                viewModel.clearRichDetail()
+            }
+        }
+
+        Row(modifier = Modifier.fillMaxSize()) {
+            if (useNavRail) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .background(frostedBarBrush(topAlpha = 0.84f, bottomAlpha = 0.90f))
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .testTag("tablet_navigation_rail")
+                ) {
+                    NavigationRail(
+                        containerColor = Color.Transparent,
+                        header = {
+                            FloatingActionButton(
+                                onClick = { isSearchOpen = true },
+                                containerColor = VaultCrimson,
+                                contentColor = VaultTextPrimary,
+                                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 0.dp),
+                                modifier = Modifier
+                                    .padding(top = 8.dp, bottom = 12.dp)
+                                    .testTag("rail_search_fab")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = "Search TMDB"
+                                )
+                            }
+                        }
+                    ) {
+                        MediaBucket.entries.forEach { bucket ->
+                            val isSelected = selectedBucket == bucket
+                            val selectedIcon = when (bucket) {
+                                MediaBucket.WATCHING -> Icons.Filled.PlayCircle
+                                MediaBucket.WAITING -> Icons.Filled.HourglassTop
+                                MediaBucket.UP_NEXT -> Icons.Filled.Bookmark
+                                MediaBucket.WATCHED -> Icons.Filled.History
+                            }
+                            val unselectedIcon = when (bucket) {
+                                MediaBucket.WATCHING -> Icons.Outlined.PlayCircle
+                                MediaBucket.WAITING -> Icons.Outlined.HourglassEmpty
+                                MediaBucket.UP_NEXT -> Icons.Outlined.BookmarkBorder
+                                MediaBucket.WATCHED -> Icons.Outlined.History
+                            }
+                            NavigationRailItem(
+                                selected = isSelected,
+                                onClick = {
+                                    if (selectedBucket != bucket) {
+                                        viewModel.clearSelection()
+                                        selectedBucket = bucket
+                                    }
+                                },
+                                icon = {
+                                    if (bucket == MediaBucket.WAITING && waitingUpdateCount > 0) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge(containerColor = VaultIndigo) {
+                                                    Text(waitingUpdateCount.toString())
+                                                }
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isSelected) selectedIcon else unselectedIcon,
+                                                contentDescription = bucket.label
+                                            )
+                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = if (isSelected) selectedIcon else unselectedIcon,
+                                            contentDescription = bucket.label
+                                        )
+                                    }
+                                },
+                                label = { Text(bucket.label) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = VaultTextPrimary,
+                                    selectedTextColor = VaultTextPrimary,
+                                    indicatorColor = VaultCrimson.copy(alpha = 0.28f),
+                                    unselectedIconColor = VaultTextMuted,
+                                    unselectedTextColor = VaultTextMuted
+                                ),
+                                modifier = Modifier.testTag("nav_rail_${bucket.value}")
+                            )
+                        }
+                    }
+                    VerticalDivider(
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                        thickness = 1.dp,
+                        color = VaultGlassSpecularStart.copy(alpha = 0.22f)
+                    )
+                }
+            }
     Scaffold(
+        modifier = Modifier.weight(1f).fillMaxHeight(),
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -231,6 +363,16 @@ fun HomeShell(
                                 imageVector = Icons.Filled.AutoAwesome,
                                 contentDescription = "Open AI Watch Picks",
                                 tint = VaultCrimson
+                            )
+                        }
+                        IconButton(
+                            onClick = { isPlaylistsOpen = true },
+                            modifier = Modifier.testTag("playlists_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
+                                contentDescription = "Open Custom Playlists",
+                                tint = VaultEmerald
                             )
                         }
                         IconButton(
@@ -322,77 +464,79 @@ fun HomeShell(
             }
         },
         bottomBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(frostedBarBrush(topAlpha = 0.72f, bottomAlpha = 0.88f))
-            ) {
-                FrostedHairlineDivider()
-                NavigationBar(
-                    containerColor = Color.Transparent,
-                    windowInsets = WindowInsets.navigationBars,
-                    tonalElevation = 0.dp
+            if (!useNavRail) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(frostedBarBrush(topAlpha = 0.72f, bottomAlpha = 0.88f))
                 ) {
-                    MediaBucket.entries.forEach { bucket ->
-                        val isSelected = selectedBucket == bucket
-                        val selectedIcon = when (bucket) {
-                            MediaBucket.WATCHING -> Icons.Filled.PlayCircle
-                            MediaBucket.WAITING -> Icons.Filled.HourglassTop
-                            MediaBucket.UP_NEXT -> Icons.Filled.Bookmark
-                            MediaBucket.WATCHED -> Icons.Filled.History
-                        }
-                        val unselectedIcon = when (bucket) {
-                            MediaBucket.WATCHING -> Icons.Outlined.PlayCircle
-                            MediaBucket.WAITING -> Icons.Outlined.HourglassEmpty
-                            MediaBucket.UP_NEXT -> Icons.Outlined.BookmarkBorder
-                            MediaBucket.WATCHED -> Icons.Outlined.History
-                        }
+                    FrostedHairlineDivider()
+                    NavigationBar(
+                        containerColor = Color.Transparent,
+                        windowInsets = WindowInsets.navigationBars,
+                        tonalElevation = 0.dp
+                    ) {
+                        MediaBucket.entries.forEach { bucket ->
+                            val isSelected = selectedBucket == bucket
+                            val selectedIcon = when (bucket) {
+                                MediaBucket.WATCHING -> Icons.Filled.PlayCircle
+                                MediaBucket.WAITING -> Icons.Filled.HourglassTop
+                                MediaBucket.UP_NEXT -> Icons.Filled.Bookmark
+                                MediaBucket.WATCHED -> Icons.Filled.History
+                            }
+                            val unselectedIcon = when (bucket) {
+                                MediaBucket.WATCHING -> Icons.Outlined.PlayCircle
+                                MediaBucket.WAITING -> Icons.Outlined.HourglassEmpty
+                                MediaBucket.UP_NEXT -> Icons.Outlined.BookmarkBorder
+                                MediaBucket.WATCHED -> Icons.Outlined.History
+                            }
 
-                        NavigationBarItem(
-                            selected = isSelected,
-                            onClick = {
-                                if (selectedBucket != bucket) {
-                                    viewModel.clearSelection()
-                                    selectedBucket = bucket
-                                }
-                            },
-                            icon = {
-                                if (bucket == MediaBucket.WAITING && waitingUpdateCount > 0) {
-                                    BadgedBox(
-                                        badge = {
-                                            Badge(containerColor = VaultIndigo) {
-                                                Text(waitingUpdateCount.toString())
+                            NavigationBarItem(
+                                selected = isSelected,
+                                onClick = {
+                                    if (selectedBucket != bucket) {
+                                        viewModel.clearSelection()
+                                        selectedBucket = bucket
+                                    }
+                                },
+                                icon = {
+                                    if (bucket == MediaBucket.WAITING && waitingUpdateCount > 0) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge(containerColor = VaultIndigo) {
+                                                    Text(waitingUpdateCount.toString())
+                                                }
                                             }
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isSelected) selectedIcon else unselectedIcon,
+                                                contentDescription = bucket.label
+                                            )
                                         }
-                                    ) {
+                                    } else {
                                         Icon(
                                             imageVector = if (isSelected) selectedIcon else unselectedIcon,
                                             contentDescription = bucket.label
                                         )
                                     }
-                                } else {
-                                    Icon(
-                                        imageVector = if (isSelected) selectedIcon else unselectedIcon,
-                                        contentDescription = bucket.label
+                                },
+                                label = {
+                                    Text(
+                                        text = bucket.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                     )
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = bucket.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                )
-                            },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = VaultTextPrimary,
-                                selectedTextColor = VaultTextPrimary,
-                                indicatorColor = VaultCrimson.copy(alpha = 0.28f),
-                                unselectedIconColor = VaultTextMuted,
-                                unselectedTextColor = VaultTextMuted
-                            ),
-                            modifier = Modifier.testTag("nav_tab_${bucket.value}")
-                        )
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = VaultTextPrimary,
+                                    selectedTextColor = VaultTextPrimary,
+                                    indicatorColor = VaultCrimson.copy(alpha = 0.28f),
+                                    unselectedIconColor = VaultTextMuted,
+                                    unselectedTextColor = VaultTextMuted
+                                ),
+                                modifier = Modifier.testTag("nav_tab_${bucket.value}")
+                            )
+                        }
                     }
                 }
             }
@@ -453,114 +597,293 @@ fun HomeShell(
                         MediaBucket.WATCHED -> watchedItems
                     }.let { list ->
                         val cat = selectedCategory
-                        if (cat == null) list else list.filter { it.category == cat.value }
+                        val pl = selectedPlaylist
+                        list.filter { item ->
+                            (cat == null || item.category == cat.value) &&
+                                (pl == null || item.playlists.any { it.equals(pl, ignoreCase = true) })
+                        }
                     }
 
-                    when (selectedBucket) {
-                        MediaBucket.WATCHING -> {
-                            WatchingTab(
-                                items = watchingItems,
-                                selectedCategory = selectedCategory,
-                                availableTags = sourceTags,
-                                selectedItemIds = selectedItemIds,
-                                onToggleSelection = viewModel::toggleSelection,
-                                onSelectCategory = { selectedCategory = it },
-                                onPlusOneEp = { viewModel.incrementEpisode(it) },
-                                onMinusOneEp = { viewModel.decrementEpisode(it) },
-                                onOpenEpisodePicker = { episodePickerItem = it },
-                                onCardClick = openDetailFor,
-                                onEditDialogClick = { editingItem = it },
-                                onSaveInlineNote = { item, note ->
-                                    viewModel.updateInlineMemoryNote(item, note)
-                                },
-                                onMoveToBucket = { item, target -> viewModel.moveToBucket(item, target) },
-                                onDeleteItem = { viewModel.deleteItem(it) }
-                            )
-                        }
-                        MediaBucket.WAITING -> {
-                            WaitingTab(
-                                items = waitingItems,
-                                selectedCategory = selectedCategory,
-                                availableTags = sourceTags,
-                                isCheckingReleases = isCheckingReleases,
-                                selectedItemIds = selectedItemIds,
-                                onToggleSelection = viewModel::toggleSelection,
-                                onSelectCategory = { selectedCategory = it },
-                                onCheckForReleases = { viewModel.checkWaitingForNewReleases(it) },
-                                onMoveToWatching = { item ->
-                                    viewModel.moveToBucket(item, MediaBucket.WATCHING)
-                                },
-                                onCardClick = openDetailFor,
-                                onEditDialogClick = { editingItem = it },
-                                onSaveInlineNote = { item, note ->
-                                    viewModel.updateInlineMemoryNote(item, note)
-                                },
-                                onMoveToBucket = { item, target -> viewModel.moveToBucket(item, target) },
-                                onDeleteItem = { viewModel.deleteItem(it) }
-                            )
-                        }
-                        MediaBucket.UP_NEXT -> {
-                            UpNextTab(
-                                items = upNextItems,
-                                selectedCategory = selectedCategory,
-                                availableTags = sourceTags,
-                                selectedItemIds = selectedItemIds,
-                                onToggleSelection = viewModel::toggleSelection,
-                                onSelectCategory = { selectedCategory = it },
-                                onStartWatching = { item ->
-                                    viewModel.moveToBucket(
-                                        item = item,
-                                        targetBucket = MediaBucket.WATCHING,
-                                        resetToStart = item.mediaType == "tv"
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = if (isSplitPane) {
+                                Modifier
+                                    .weight(0.46f)
+                                    .widthIn(min = 340.dp)
+                                    .fillMaxHeight()
+                            } else {
+                                Modifier.fillMaxSize()
+                            }
+                        ) {
+                            when (selectedBucket) {
+                                MediaBucket.WATCHING -> {
+                                    WatchingTab(
+                                        items = watchingItems,
+                                        selectedCategory = selectedCategory,
+                                        availableTags = sourceTags,
+                                        selectedPlaylist = selectedPlaylist,
+                                        availablePlaylists = mergedPlaylists,
+                                        selectedItemIds = selectedItemIds,
+                                        onToggleSelection = viewModel::toggleSelection,
+                                        onSelectCategory = { selectedCategory = it },
+                                        onSelectPlaylist = { selectedPlaylist = it },
+                                        onManagePlaylists = { isPlaylistsOpen = true },
+                                        onPlusOneEp = { viewModel.incrementEpisode(it) },
+                                        onMinusOneEp = { viewModel.decrementEpisode(it) },
+                                        onOpenEpisodePicker = { episodePickerItem = it },
+                                        onCardClick = openDetailFor,
+                                        onEditDialogClick = { editingItem = it },
+                                        onSaveInlineNote = { item, note ->
+                                            viewModel.updateInlineMemoryNote(item, note)
+                                        },
+                                        onMoveToBucket = { item, target -> viewModel.moveToBucket(item, target) },
+                                        onDeleteItem = { viewModel.deleteItem(it) }
                                     )
-                                },
-                                onTogglePin = { item -> viewModel.togglePinned(item) },
-                                onCardClick = openDetailFor,
-                                onEditDialogClick = { editingItem = it },
-                                onSaveInlineNote = { item, note ->
-                                    viewModel.updateInlineMemoryNote(item, note)
-                                },
-                                onMoveToBucket = { item, target -> viewModel.moveToBucket(item, target) },
-                                onDeleteItem = { viewModel.deleteItem(it) }
-                            )
-                        }
-                        MediaBucket.WATCHED -> {
-                            WatchedTab(
-                                items = watchedItems,
-                                selectedCategory = selectedCategory,
-                                availableTags = sourceTags,
-                                selectedItemIds = selectedItemIds,
-                                onToggleSelection = viewModel::toggleSelection,
-                                onSelectCategory = { selectedCategory = it },
-                                onRewatchClick = { item -> viewModel.rewatchItem(item) },
-                                onCardClick = openDetailFor,
-                                onEditDialogClick = { editingItem = it },
-                                onSaveInlineNote = { item, note ->
-                                    viewModel.updateInlineMemoryNote(item, note)
-                                },
-                                onMoveToBucket = { item, target -> viewModel.moveToBucket(item, target) },
-                                onDeleteItem = { viewModel.deleteItem(it) }
-                            )
-                        }
-                    }
+                                }
+                                MediaBucket.WAITING -> {
+                                    WaitingTab(
+                                        items = waitingItems,
+                                        selectedCategory = selectedCategory,
+                                        availableTags = sourceTags,
+                                        selectedPlaylist = selectedPlaylist,
+                                        availablePlaylists = mergedPlaylists,
+                                        isCheckingReleases = isCheckingReleases,
+                                        selectedItemIds = selectedItemIds,
+                                        onToggleSelection = viewModel::toggleSelection,
+                                        onSelectCategory = { selectedCategory = it },
+                                        onSelectPlaylist = { selectedPlaylist = it },
+                                        onManagePlaylists = { isPlaylistsOpen = true },
+                                        onCheckForReleases = { viewModel.checkWaitingForNewReleases(it) },
+                                        onMoveToWatching = { item ->
+                                            viewModel.moveToBucket(item, MediaBucket.WATCHING)
+                                        },
+                                        onCardClick = openDetailFor,
+                                        onEditDialogClick = { editingItem = it },
+                                        onSaveInlineNote = { item, note ->
+                                            viewModel.updateInlineMemoryNote(item, note)
+                                        },
+                                        onMoveToBucket = { item, target -> viewModel.moveToBucket(item, target) },
+                                        onDeleteItem = { viewModel.deleteItem(it) }
+                                    )
+                                }
+                                MediaBucket.UP_NEXT -> {
+                                    UpNextTab(
+                                        items = upNextItems,
+                                        selectedCategory = selectedCategory,
+                                        availableTags = sourceTags,
+                                        selectedPlaylist = selectedPlaylist,
+                                        availablePlaylists = mergedPlaylists,
+                                        selectedItemIds = selectedItemIds,
+                                        onToggleSelection = viewModel::toggleSelection,
+                                        onSelectCategory = { selectedCategory = it },
+                                        onSelectPlaylist = { selectedPlaylist = it },
+                                        onManagePlaylists = { isPlaylistsOpen = true },
+                                        onStartWatching = { item ->
+                                            viewModel.moveToBucket(
+                                                item = item,
+                                                targetBucket = MediaBucket.WATCHING,
+                                                resetToStart = item.mediaType == "tv"
+                                            )
+                                        },
+                                        onTogglePin = { item -> viewModel.togglePinned(item) },
+                                        onCardClick = openDetailFor,
+                                        onEditDialogClick = { editingItem = it },
+                                        onSaveInlineNote = { item, note ->
+                                            viewModel.updateInlineMemoryNote(item, note)
+                                        },
+                                        onMoveToBucket = { item, target -> viewModel.moveToBucket(item, target) },
+                                        onDeleteItem = { viewModel.deleteItem(it) }
+                                    )
+                                }
+                                MediaBucket.WATCHED -> {
+                                    WatchedTab(
+                                        items = watchedItems,
+                                        selectedCategory = selectedCategory,
+                                        availableTags = sourceTags,
+                                        selectedPlaylist = selectedPlaylist,
+                                        availablePlaylists = mergedPlaylists,
+                                        selectedItemIds = selectedItemIds,
+                                        onToggleSelection = viewModel::toggleSelection,
+                                        onSelectCategory = { selectedCategory = it },
+                                        onSelectPlaylist = { selectedPlaylist = it },
+                                        onManagePlaylists = { isPlaylistsOpen = true },
+                                        onRewatchClick = { item -> viewModel.rewatchItem(item) },
+                                        onCardClick = openDetailFor,
+                                        onEditDialogClick = { editingItem = it },
+                                        onSaveInlineNote = { item, note ->
+                                            viewModel.updateInlineMemoryNote(item, note)
+                                        },
+                                        onMoveToBucket = { item, target -> viewModel.moveToBucket(item, target) },
+                                        onDeleteItem = { viewModel.deleteItem(it) }
+                                    )
+                                }
+                            }
 
-                    if (selectedItemIds.isNotEmpty()) {
-                        BatchSelectionBar(
-                            selectedCount = selectedItemIds.size,
-                            availableSourceTags = sourceTags,
-                            onSelectAll = { viewModel.selectAllVisible(activeTabItems) },
-                            onMoveToBucket = viewModel::batchMoveSelectedToBucket,
-                            onApplySourceTag = viewModel::batchApplySourceTag,
-                            onDeleteSelected = viewModel::batchDeleteSelected,
-                            onClearSelection = viewModel::clearSelection,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                        )
+                            if (selectedItemIds.isNotEmpty()) {
+                                BatchSelectionBar(
+                                    selectedCount = selectedItemIds.size,
+                                    availableSourceTags = sourceTags,
+                                    availablePlaylists = mergedPlaylists,
+                                    onSelectAll = { viewModel.selectAllVisible(activeTabItems) },
+                                    onMoveToBucket = viewModel::batchMoveSelectedToBucket,
+                                    onApplySourceTag = viewModel::batchApplySourceTag,
+                                    onAssignPlaylist = { playlist, add ->
+                                        viewModel.batchAssignPlaylist(playlist, add)
+                                    },
+                                    onDeleteSelected = viewModel::batchDeleteSelected,
+                                    onClearSelection = viewModel::clearSelection,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                                )
+                            }
+                        }
+
+                        if (isSplitPane) {
+                            VerticalDivider(
+                                thickness = 1.dp,
+                                color = VaultGlassSpecularStart.copy(alpha = 0.22f)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(0.54f)
+                                    .fillMaxHeight()
+                                    .navigationBarsPadding()
+                                    .testTag("split_detail_pane")
+                            ) {
+                                if (activeDetailItem != null) {
+                                    TitleDetailContent(
+                                        item = activeDetailItem,
+                                        detailState = richDetailState,
+                                        availablePlaylists = mergedPlaylists,
+                                        findExistingItem = { tmdbId, mediaType ->
+                                            viewModel.findExistingItem(tmdbId, mediaType)
+                                        },
+                                        onQuickAddSequel = { part ->
+                                            viewModel.quickAddSequelToUpNext(part, activeDetailItem.sourceTag)
+                                        },
+                                        onQuickAddSimilar = { candidate ->
+                                            viewModel.quickAddCandidateToUpNext(candidate, activeDetailItem.sourceTag)
+                                        },
+                                        onOpenExistingItem = { existing ->
+                                            detailItemId = existing.id
+                                            viewModel.loadRichDetail(existing)
+                                        },
+                                        onLoadSeasonEpisodes = { seasonNumber ->
+                                            viewModel.loadSeasonEpisodes(
+                                                itemId = activeDetailItem.id,
+                                                tmdbId = activeDetailItem.tmdbId,
+                                                seasonNumber = seasonNumber
+                                            )
+                                        },
+                                        onJumpToEpisode = { season, episode ->
+                                            viewModel.setSeasonAndEpisode(activeDetailItem, season, episode)
+                                        },
+                                        onToggleEpisodeWatched = { season, episode ->
+                                            viewModel.toggleEpisodeWatched(activeDetailItem, season, episode)
+                                        },
+                                        onSetSeasonWatched = { season, episodeCount, markWatched ->
+                                            viewModel.setSeasonWatchedState(
+                                                item = activeDetailItem,
+                                                season = season,
+                                                episodeCount = episodeCount,
+                                                markWatched = markWatched
+                                            )
+                                        },
+                                        onTogglePlaylist = { playlist ->
+                                            viewModel.toggleItemPlaylist(activeDetailItem, playlist)
+                                        },
+                                        onSavePersonalFeedback = { rating, review, seasonNotes ->
+                                            viewModel.updatePersonalFeedback(
+                                                item = activeDetailItem,
+                                                personalRating = rating,
+                                                personalReview = review,
+                                                seasonNotes = seasonNotes
+                                            )
+                                        },
+                                        onOpenQuickEdit = {
+                                            editingItem = activeDetailItem
+                                        },
+                                        showEmbeddedClose = true,
+                                        onClose = {
+                                            detailItemId = null
+                                            viewModel.clearRichDetail()
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    EmptySplitDetailPane()
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+    }
+
+    if (!isSplitPane && activeDetailItem != null) {
+        TitleDetailSheet(
+            item = activeDetailItem,
+            detailState = richDetailState,
+            availablePlaylists = mergedPlaylists,
+            findExistingItem = { tmdbId, mediaType ->
+                viewModel.findExistingItem(tmdbId, mediaType)
+            },
+            onQuickAddSequel = { part ->
+                viewModel.quickAddSequelToUpNext(part, activeDetailItem.sourceTag)
+            },
+            onQuickAddSimilar = { candidate ->
+                viewModel.quickAddCandidateToUpNext(candidate, activeDetailItem.sourceTag)
+            },
+            onOpenExistingItem = { existing ->
+                detailItemId = existing.id
+                viewModel.loadRichDetail(existing)
+            },
+            onLoadSeasonEpisodes = { seasonNumber ->
+                viewModel.loadSeasonEpisodes(
+                    itemId = activeDetailItem.id,
+                    tmdbId = activeDetailItem.tmdbId,
+                    seasonNumber = seasonNumber
+                )
+            },
+            onJumpToEpisode = { season, episode ->
+                viewModel.setSeasonAndEpisode(activeDetailItem, season, episode)
+            },
+            onToggleEpisodeWatched = { season, episode ->
+                viewModel.toggleEpisodeWatched(activeDetailItem, season, episode)
+            },
+            onSetSeasonWatched = { season, episodeCount, markWatched ->
+                viewModel.setSeasonWatchedState(
+                    item = activeDetailItem,
+                    season = season,
+                    episodeCount = episodeCount,
+                    markWatched = markWatched
+                )
+            },
+            onTogglePlaylist = { playlist ->
+                viewModel.toggleItemPlaylist(activeDetailItem, playlist)
+            },
+            onSavePersonalFeedback = { rating, review, seasonNotes ->
+                viewModel.updatePersonalFeedback(
+                    item = activeDetailItem,
+                    personalRating = rating,
+                    personalReview = review,
+                    seasonNotes = seasonNotes
+                )
+            },
+            onOpenQuickEdit = {
+                editingItem = activeDetailItem
+                detailItemId = null
+                viewModel.clearRichDetail()
+            },
+            onDismiss = {
+                detailItemId = null
+                viewModel.clearRichDetail()
+            }
+        )
+    }
     }
     }
 
@@ -641,15 +964,17 @@ fun HomeShell(
         EditItemDialog(
             item = itemToEdit,
             availableTags = sourceTags,
+            availablePlaylists = mergedPlaylists,
             onDismiss = { editingItem = null },
-            onSave = { season, episode, note, category, tag ->
+            onSave = { season, episode, note, category, tag, playlists ->
                 viewModel.updateProgressManually(
                     item = itemToEdit,
                     season = season,
                     episode = episode,
                     memoryNote = note,
                     category = category,
-                    sourceTag = tag
+                    sourceTag = tag,
+                    playlists = playlists
                 )
                 editingItem = null
             }
@@ -664,56 +989,6 @@ fun HomeShell(
                 viewModel.setSeasonAndEpisode(pickerItem, season, episode)
             },
             onDismiss = { episodePickerItem = null }
-        )
-    }
-
-    val activeDetailItem = detailItemId?.let { targetId ->
-        allItems.firstOrNull { it.id == targetId }
-    }
-    if (activeDetailItem != null) {
-        TitleDetailSheet(
-            item = activeDetailItem,
-            detailState = richDetailState,
-            findExistingItem = { tmdbId, mediaType ->
-                viewModel.findExistingItem(tmdbId, mediaType)
-            },
-            onQuickAddSequel = { part ->
-                viewModel.quickAddSequelToUpNext(part, activeDetailItem.sourceTag)
-            },
-            onQuickAddSimilar = { candidate ->
-                viewModel.quickAddCandidateToUpNext(candidate, activeDetailItem.sourceTag)
-            },
-            onOpenExistingItem = { existing ->
-                detailItemId = existing.id
-                viewModel.loadRichDetail(existing)
-            },
-            onLoadSeasonEpisodes = { seasonNumber ->
-                viewModel.loadSeasonEpisodes(
-                    itemId = activeDetailItem.id,
-                    tmdbId = activeDetailItem.tmdbId,
-                    seasonNumber = seasonNumber
-                )
-            },
-            onJumpToEpisode = { season, episode ->
-                viewModel.setSeasonAndEpisode(activeDetailItem, season, episode)
-            },
-            onSavePersonalFeedback = { rating, review, seasonNotes ->
-                viewModel.updatePersonalFeedback(
-                    item = activeDetailItem,
-                    personalRating = rating,
-                    personalReview = review,
-                    seasonNotes = seasonNotes
-                )
-            },
-            onOpenQuickEdit = {
-                editingItem = activeDetailItem
-                detailItemId = null
-                viewModel.clearRichDetail()
-            },
-            onDismiss = {
-                detailItemId = null
-                viewModel.clearRichDetail()
-            }
         )
     }
 
@@ -733,6 +1008,24 @@ fun HomeShell(
                 viewModel.loadRichDetail(existing)
             },
             onDismiss = { isAiPicksOpen = false }
+        )
+    }
+
+    if (isPlaylistsOpen) {
+        PlaylistsSheet(
+            playlists = mergedPlaylists,
+            allItems = allItems,
+            activePlaylistFilter = selectedPlaylist,
+            onCreatePlaylist = viewModel::createPlaylist,
+            onDeletePlaylist = viewModel::deletePlaylist,
+            onToggleItemInPlaylist = viewModel::toggleItemPlaylist,
+            onApplyPlaylistFilter = { playlist -> selectedPlaylist = playlist },
+            onOpenItemDetail = { item ->
+                isPlaylistsOpen = false
+                detailItemId = item.id
+                viewModel.loadRichDetail(item)
+            },
+            onDismiss = { isPlaylistsOpen = false }
         )
     }
 
@@ -779,5 +1072,45 @@ fun HomeShell(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun EmptySplitDetailPane() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        GlassSurface(
+            shape = RoundedCornerShape(22.dp),
+            elevated = true,
+            modifier = Modifier.widthIn(max = 380.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Movie,
+                    contentDescription = null,
+                    tint = VaultIndigoSoft,
+                    modifier = Modifier.size(44.dp)
+                )
+                Text(
+                    text = "Select a Title",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = VaultTextPrimary
+                )
+                Text(
+                    text = "Tap any movie or show on the left to inspect its trailer, streaming availability, cast, episode checkboxes, playlists, and notes.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = VaultTextSecondary,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
     }
 }

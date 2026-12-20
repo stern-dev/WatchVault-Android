@@ -137,6 +137,14 @@ class WatchVaultViewModel(
             initialValue = SyncedPreferences.DEFAULT_TAGS
         )
 
+    val customPlaylists: StateFlow<List<String>> = syncedPreferences
+        .map { it.customPlaylists }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = SyncedPreferences.DEFAULT_PLAYLISTS
+        )
+
     val includeSpecials: StateFlow<Boolean> = syncedPreferences
         .map { it.includeSpecials }
         .stateIn(
@@ -451,7 +459,8 @@ class WatchVaultViewModel(
                 rewatchCount = 0,
                 memoryNote = "",
                 sourceTag = sourceTag.trim(),
-                genres = resolved?.genres ?: emptyList()
+                genres = resolved?.genres ?: emptyList(),
+                runtimeMinutes = resolved?.runtimeMinutes ?: 0
             )
             mediaRepository.saveNewOrUpdateExistingItem(
                 userId = currentUserId,
@@ -506,6 +515,9 @@ class WatchVaultViewModel(
                 memoryNote = memoryNote.trim(),
                 sourceTag = sourceTag.trim(),
                 genres = details?.genres?.takeIf { it.isNotEmpty() } ?: existing?.genres ?: emptyList(),
+                playlists = existing?.playlists ?: emptyList(),
+                runtimeMinutes = details?.runtimeMinutes?.takeIf { it > 0 } ?: existing?.runtimeMinutes ?: 0,
+                watchedEpisodes = existing?.watchedEpisodes ?: emptyList(),
                 watchedOrder = existing?.watchedOrder
             )
             mediaRepository.saveNewOrUpdateExistingItem(
@@ -556,7 +568,7 @@ class WatchVaultViewModel(
         viewModelScope.launch {
             mediaRepository.setSeasonAndEpisode(
                 userId = currentUserId,
-                itemId = item.id,
+                item = item,
                 season = season,
                 episode = episode
             ).onSuccess {
@@ -565,6 +577,38 @@ class WatchVaultViewModel(
                 _events.emit(VaultEvent.Message("${item.title} set to S$s E$e"))
             }.onFailure { err ->
                 _events.emit(VaultEvent.Message(err.localizedMessage ?: "Could not jump to episode"))
+            }
+        }
+    }
+
+    fun toggleEpisodeWatched(item: MediaItem, season: Int, episode: Int) {
+        if (item.mediaType != "tv") return
+        viewModelScope.launch {
+            mediaRepository.toggleEpisodeWatched(
+                userId = currentUserId,
+                item = item,
+                season = season,
+                episode = episode
+            ).onFailure { err ->
+                _events.emit(VaultEvent.Message(err.localizedMessage ?: "Could not update episode checklist"))
+            }
+        }
+    }
+
+    fun setSeasonWatchedState(item: MediaItem, season: Int, episodeCount: Int, markWatched: Boolean) {
+        if (item.mediaType != "tv") return
+        viewModelScope.launch {
+            mediaRepository.setSeasonWatchedState(
+                userId = currentUserId,
+                item = item,
+                season = season,
+                episodeCount = episodeCount,
+                markWatched = markWatched
+            ).onSuccess {
+                val label = if (markWatched) "Marked Season $season watched" else "Cleared Season $season progress"
+                _events.emit(VaultEvent.Message(label))
+            }.onFailure { err ->
+                _events.emit(VaultEvent.Message(err.localizedMessage ?: "Could not update season checklist"))
             }
         }
     }
@@ -654,8 +698,17 @@ class WatchVaultViewModel(
                         error = null
                     )
                 }
-                if (item.genres.isEmpty() && info.genres.isNotEmpty() && currentUserId.isNotEmpty()) {
-                    mediaRepository.updateGenres(currentUserId, item.id, info.genres)
+                if ((item.genres.isEmpty() && info.genres.isNotEmpty()) ||
+                    (item.runtimeMinutes <= 0 && (info.runtimeMinutes ?: 0) > 0)
+                ) {
+                    if (currentUserId.isNotEmpty()) {
+                        mediaRepository.updateGenresAndRuntime(
+                            userId = currentUserId,
+                            itemId = item.id,
+                            genres = if (item.genres.isEmpty()) info.genres else emptyList(),
+                            runtimeMinutes = if (item.runtimeMinutes <= 0) (info.runtimeMinutes ?: 0) else 0
+                        )
+                    }
                 }
             }.onFailure { err ->
                 if (_richDetailState.value.itemId == item.id) {
@@ -747,7 +800,8 @@ class WatchVaultViewModel(
                 rewatchCount = 0,
                 memoryNote = "",
                 sourceTag = sourceTag.trim(),
-                genres = resolved?.genres ?: emptyList()
+                genres = resolved?.genres ?: emptyList(),
+                runtimeMinutes = resolved?.runtimeMinutes ?: 0
             )
             mediaRepository.saveNewOrUpdateExistingItem(
                 userId = currentUserId,
@@ -768,15 +822,18 @@ class WatchVaultViewModel(
         episode: Int,
         memoryNote: String,
         category: MediaCategory,
-        sourceTag: String
+        sourceTag: String,
+        playlists: List<String> = item.playlists
     ) {
         viewModelScope.launch {
+            val cleanPlaylists = playlists.map { it.trim().take(50) }.filter { it.isNotEmpty() }.distinct().take(20)
             val updated = item.copy(
                 currentSeason = season.coerceAtLeast(1),
                 currentEpisode = episode.coerceAtLeast(0),
                 memoryNote = memoryNote.trim(),
                 category = category.value,
-                sourceTag = sourceTag.trim()
+                sourceTag = sourceTag.trim(),
+                playlists = cleanPlaylists
             )
             mediaRepository.saveNewOrUpdateExistingItem(
                 userId = currentUserId,
@@ -787,6 +844,27 @@ class WatchVaultViewModel(
             }.onFailure { err ->
                 _events.emit(VaultEvent.Message(err.localizedMessage ?: "Failed to save changes"))
             }
+        }
+    }
+
+    fun toggleItemPlaylist(item: MediaItem, playlistName: String) {
+        val clean = playlistName.trim().take(50)
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val exists = item.playlists.any { it.equals(clean, ignoreCase = true) }
+            val updated = if (exists) {
+                item.playlists.filterNot { it.equals(clean, ignoreCase = true) }
+            } else {
+                (item.playlists + clean).distinct().take(20)
+            }
+            mediaRepository.updateItemPlaylists(currentUserId, item.id, updated)
+                .onSuccess {
+                    val msg = if (exists) "Removed from \"$clean\"" else "Added to \"$clean\""
+                    _events.emit(VaultEvent.Message(msg))
+                }
+                .onFailure { err ->
+                    _events.emit(VaultEvent.Message(err.localizedMessage ?: "Could not update playlist"))
+                }
         }
     }
 
@@ -879,7 +957,8 @@ class WatchVaultViewModel(
                         collectionName = details.collectionName,
                         sequelInfo = details.sequelInfo,
                         nextReleaseDate = details.nextReleaseDate,
-                        hasNewUpdate = finalFlag
+                        hasNewUpdate = finalFlag,
+                        runtimeMinutes = details.runtimeMinutes
                     )
                 }
 
@@ -887,6 +966,7 @@ class WatchVaultViewModel(
                 mediaRepository.saveSyncedPreferences(
                     userId = currentUserId,
                     sourceTags = prefs.sourceTags,
+                    customPlaylists = prefs.customPlaylists,
                     includeSpecials = prefs.includeSpecials,
                     autoCheckReleases = prefs.autoCheckReleases,
                     markReleaseCheckNow = true
@@ -1052,6 +1132,26 @@ class WatchVaultViewModel(
         }
     }
 
+    fun batchAssignPlaylist(playlistName: String, add: Boolean = true) {
+        val ids = _selectedItemIds.value
+        val targets = currentItems().filter { ids.contains(it.id) }
+        if (targets.isEmpty()) return
+        viewModelScope.launch {
+            mediaRepository.batchAssignPlaylist(
+                userId = currentUserId,
+                items = targets,
+                playlistName = playlistName,
+                add = add
+            ).onSuccess { count ->
+                _selectedItemIds.value = emptySet()
+                val verb = if (add) "Added" else "Removed"
+                _events.emit(VaultEvent.Message("$verb \"$playlistName\" for $count title(s)"))
+            }.onFailure { err ->
+                _events.emit(VaultEvent.Message(err.localizedMessage ?: "Batch playlist update failed"))
+            }
+        }
+    }
+
     fun batchDeleteSelected() {
         val ids = _selectedItemIds.value.toList()
         if (ids.isEmpty()) return
@@ -1067,6 +1167,54 @@ class WatchVaultViewModel(
         }
     }
 
+    fun createPlaylist(name: String) {
+        val clean = name.trim().take(50)
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val prefs = syncedPreferences.value
+            val current = prefs.customPlaylists
+            if (current.none { it.equals(clean, ignoreCase = true) }) {
+                mediaRepository.saveSyncedPreferences(
+                    userId = currentUserId,
+                    sourceTags = prefs.sourceTags,
+                    customPlaylists = (current + clean).take(30),
+                    includeSpecials = prefs.includeSpecials,
+                    autoCheckReleases = prefs.autoCheckReleases
+                ).onSuccess {
+                    _events.emit(VaultEvent.Message("Created playlist \"$clean\""))
+                }
+            } else {
+                _events.emit(VaultEvent.Message("Playlist \"$clean\" already exists"))
+            }
+        }
+    }
+
+    fun deletePlaylist(name: String) {
+        viewModelScope.launch {
+            val prefs = syncedPreferences.value
+            val updated = prefs.customPlaylists.filterNot { it.equals(name, ignoreCase = true) }
+            mediaRepository.saveSyncedPreferences(
+                userId = currentUserId,
+                sourceTags = prefs.sourceTags,
+                customPlaylists = updated,
+                includeSpecials = prefs.includeSpecials,
+                autoCheckReleases = prefs.autoCheckReleases
+            )
+            val taggedItems = currentItems().filter { item ->
+                item.playlists.any { it.equals(name, ignoreCase = true) }
+            }
+            if (taggedItems.isNotEmpty()) {
+                mediaRepository.batchAssignPlaylist(
+                    userId = currentUserId,
+                    items = taggedItems,
+                    playlistName = name,
+                    add = false
+                )
+            }
+            _events.emit(VaultEvent.Message("Removed playlist \"$name\""))
+        }
+    }
+
     fun addSourceTag(tag: String) {
         val clean = tag.trim().take(60)
         if (clean.isEmpty()) return
@@ -1077,6 +1225,7 @@ class WatchVaultViewModel(
                 mediaRepository.saveSyncedPreferences(
                     userId = currentUserId,
                     sourceTags = current + clean,
+                    customPlaylists = prefs.customPlaylists,
                     includeSpecials = prefs.includeSpecials,
                     autoCheckReleases = prefs.autoCheckReleases
                 )
@@ -1092,6 +1241,7 @@ class WatchVaultViewModel(
             mediaRepository.saveSyncedPreferences(
                 userId = currentUserId,
                 sourceTags = updated,
+                customPlaylists = prefs.customPlaylists,
                 includeSpecials = prefs.includeSpecials,
                 autoCheckReleases = prefs.autoCheckReleases
             )
@@ -1104,6 +1254,7 @@ class WatchVaultViewModel(
             mediaRepository.saveSyncedPreferences(
                 userId = currentUserId,
                 sourceTags = prefs.sourceTags,
+                customPlaylists = prefs.customPlaylists,
                 includeSpecials = include,
                 autoCheckReleases = prefs.autoCheckReleases
             )
@@ -1116,6 +1267,7 @@ class WatchVaultViewModel(
             mediaRepository.saveSyncedPreferences(
                 userId = currentUserId,
                 sourceTags = prefs.sourceTags,
+                customPlaylists = prefs.customPlaylists,
                 includeSpecials = prefs.includeSpecials,
                 autoCheckReleases = enabled
             )

@@ -48,6 +48,17 @@ object BackupService {
                     if (g.isNotBlank()) genresArr.put(g.trim().take(40))
                 }
                 put("genres", genresArr)
+                val playlistsArr = JSONArray()
+                for (p in item.playlists) {
+                    if (p.isNotBlank()) playlistsArr.put(p.trim().take(50))
+                }
+                put("playlists", playlistsArr)
+                put("runtimeMinutes", item.runtimeMinutes)
+                val watchedEpsArr = JSONArray()
+                for (epKey in item.watchedEpisodes) {
+                    if (epKey.isNotBlank()) watchedEpsArr.put(epKey.trim().take(16))
+                }
+                put("watchedEpisodes", watchedEpsArr)
                 put("personalRating", item.personalRating)
                 put("personalReview", item.personalReview)
                 val seasonNotesArr = JSONArray()
@@ -149,6 +160,28 @@ object BackupService {
                 }
             }
 
+            val playlistsArr = obj.optJSONArray("playlists")
+            val playlists = mutableListOf<String>()
+            if (playlistsArr != null) {
+                for (pIdx in 0 until playlistsArr.length()) {
+                    val pName = playlistsArr.optString(pIdx, "").trim().take(50)
+                    if (pName.isNotEmpty() && !playlists.contains(pName) && playlists.size < 20) {
+                        playlists.add(pName)
+                    }
+                }
+            }
+
+            val watchedEpsArr = obj.optJSONArray("watchedEpisodes")
+            val watchedEpisodes = mutableListOf<String>()
+            if (watchedEpsArr != null) {
+                for (eIdx in 0 until watchedEpsArr.length()) {
+                    val key = watchedEpsArr.optString(eIdx, "").trim().take(16)
+                    if (key.isNotEmpty() && !watchedEpisodes.contains(key) && watchedEpisodes.size < 3000) {
+                        watchedEpisodes.add(key)
+                    }
+                }
+            }
+
             items.add(
                 MediaItem(
                     tmdbId = tmdbId,
@@ -173,6 +206,9 @@ object BackupService {
                     memoryNote = obj.optString("memoryNote", ""),
                     sourceTag = obj.optString("sourceTag", ""),
                     genres = genres,
+                    playlists = playlists,
+                    runtimeMinutes = obj.optInt("runtimeMinutes", 0).coerceIn(0, 1000),
+                    watchedEpisodes = watchedEpisodes,
                     personalRating = obj.optInt("personalRating", 0).coerceIn(0, 5),
                     personalReview = obj.optString("personalReview", "").take(2000),
                     seasonNotes = seasonNotes,

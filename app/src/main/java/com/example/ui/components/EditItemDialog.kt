@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.example.model.MediaCategory
 import com.example.model.MediaItem
 import com.example.ui.theme.VaultCrimson
+import com.example.ui.theme.VaultEmerald
 import com.example.ui.theme.VaultGlassSpecularStart
 import com.example.ui.theme.VaultIndigo
 import com.example.ui.theme.VaultSurfaceElevated
@@ -51,17 +52,36 @@ import com.example.ui.theme.VaultTextSecondary
 fun EditItemDialog(
     item: MediaItem,
     availableTags: List<String>,
+    availablePlaylists: List<String> = emptyList(),
     onDismiss: () -> Unit,
-    onSave: (season: Int, episode: Int, memoryNote: String, category: MediaCategory, sourceTag: String) -> Unit
+    onSave: (
+        season: Int,
+        episode: Int,
+        memoryNote: String,
+        category: MediaCategory,
+        sourceTag: String,
+        playlists: List<String>
+    ) -> Unit
 ) {
     var note by remember(item.id) { mutableStateOf(item.memoryNote) }
     var selectedCategory by remember(item.id) { mutableStateOf(item.categoryEnum()) }
     var selectedTag by remember(item.id) { mutableStateOf(item.sourceTag) }
+    var selectedPlaylists by remember(item.id) { mutableStateOf(item.playlists) }
     var season by remember(item.id) { mutableIntStateOf(item.currentSeason.coerceAtLeast(1)) }
     var episode by remember(item.id) { mutableIntStateOf(item.currentEpisode.coerceAtLeast(0)) }
 
     val allTags = remember(availableTags, item.sourceTag) {
         (availableTags + listOfNotNull(item.sourceTag.takeIf { it.isNotBlank() })).distinct()
+    }
+    val allPlaylists = remember(availablePlaylists, item.playlists) {
+        val merged = mutableListOf<String>()
+        (availablePlaylists + item.playlists).forEach { name ->
+            val clean = name.trim()
+            if (clean.isNotEmpty() && merged.none { it.equals(clean, ignoreCase = true) }) {
+                merged.add(clean)
+            }
+        }
+        merged
     }
 
     AlertDialog(
@@ -169,11 +189,43 @@ fun EditItemDialog(
                         }
                     }
                 }
+
+                if (allPlaylists.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Custom Playlists",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = VaultTextSecondary
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            allPlaylists.forEach { playlist ->
+                                val isIn = selectedPlaylists.any { it.equals(playlist, ignoreCase = true) }
+                                FilterChip(
+                                    selected = isIn,
+                                    onClick = {
+                                        selectedPlaylists = if (isIn) {
+                                            selectedPlaylists.filterNot { it.equals(playlist, ignoreCase = true) }
+                                        } else {
+                                            (selectedPlaylists + playlist).distinct().take(20)
+                                        }
+                                    },
+                                    label = { Text(playlist) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = VaultEmerald,
+                                        selectedLabelColor = VaultTextPrimary
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onSave(season, episode, note, selectedCategory, selectedTag) },
+                onClick = {
+                    onSave(season, episode, note, selectedCategory, selectedTag, selectedPlaylists)
+                },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = VaultCrimson,
                     contentColor = VaultTextPrimary

@@ -174,11 +174,30 @@ test("Authenticated owner can create items, pin Up Next, increment/undo episodes
     })
   );
 
-  // Action 6: Lazy genre population when opening TitleDetailSheet
+  // Action 6: Lazy genre & runtime population when opening TitleDetailSheet
   await assertSucceeds(
     aliceCol.doc("tv_1399").update({
       genres: ["Drama", "Sci-Fi & Fantasy", "Action & Adventure"],
+      runtimeMinutes: 57,
       updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Action 7: Assign playlists & explicit watched episode checkboxes
+  await assertSucceeds(
+    aliceCol.doc("tv_1399").update({
+      playlists: ["Weekend Picks", "Comfort Shows"],
+      updatedAt: new Date(Date.now() - 350),
+    })
+  );
+
+  await assertSucceeds(
+    aliceCol.doc("tv_1399").update({
+      currentSeason: 1,
+      currentEpisode: 3,
+      watchedEpisodes: ["1:1", "1:2", "1:3"],
+      hasNewUpdate: false,
+      updatedAt: new Date(Date.now() - 300),
     })
   );
 });
@@ -192,6 +211,7 @@ test("Authenticated owner can create and update synced preferences, while Bob is
     alicePrefRef.set({
       userId: ALICE_UID,
       sourceTags: ["Phone", "Laptop", "NAS"],
+      customPlaylists: ["Comfort Shows", "Weekend Picks"],
       includeSpecials: false,
       autoCheckReleases: true,
       createdAt: now,
@@ -202,6 +222,7 @@ test("Authenticated owner can create and update synced preferences, while Bob is
   await assertSucceeds(
     alicePrefRef.update({
       sourceTags: ["Phone", "Laptop", "NAS", "Plex"],
+      customPlaylists: ["Comfort Shows", "Weekend Picks", "Date Night"],
       lastReleaseCheckAt: new Date(Date.now() - 500),
       updatedAt: new Date(Date.now() - 500),
     })
@@ -217,7 +238,7 @@ test("Authenticated owner can create and update synced preferences, while Bob is
   );
 });
 
-test("Rejects ghost fields, invalid rewatchCount/rating, and cross-user access", async () => {
+test("Rejects ghost fields, invalid rewatchCount/rating/runtime, and cross-user access", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const aliceCol = aliceDb.collection("users").doc(ALICE_UID).collection("media_items");
 
@@ -233,6 +254,20 @@ test("Rejects ghost fields, invalid rewatchCount/rating, and cross-user access",
   await assertFails(
     aliceCol.doc("tv_1399").update({
       personalRating: 6,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  await assertFails(
+    aliceCol.doc("tv_1399").update({
+      runtimeMinutes: 1500,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  await assertFails(
+    aliceCol.doc("tv_1399").update({
+      playlists: Array.from({ length: 21 }, (_, idx) => `List ${idx}`),
       updatedAt: new Date(Date.now() - 100),
     })
   );

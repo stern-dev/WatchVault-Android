@@ -54,6 +54,7 @@ data class SyncedPreferences(
     @DocumentId val id: String = "",
     val userId: String = "",
     val sourceTags: List<String> = DEFAULT_TAGS,
+    val customPlaylists: List<String> = DEFAULT_PLAYLISTS,
     val includeSpecials: Boolean = false,
     val autoCheckReleases: Boolean = true,
     val lastReleaseCheckAt: Timestamp? = null,
@@ -62,6 +63,7 @@ data class SyncedPreferences(
 ) {
     companion object {
         val DEFAULT_TAGS = listOf("Phone", "Laptop", "Flash Drive", "Web")
+        val DEFAULT_PLAYLISTS = listOf("Comfort Shows", "Weekend Picks", "Date Night")
     }
 }
 
@@ -92,6 +94,9 @@ data class MediaItem(
     val memoryNote: String = "",
     val sourceTag: String = "",
     val genres: List<String> = emptyList(),
+    val playlists: List<String> = emptyList(),
+    val runtimeMinutes: Int = 0,
+    val watchedEpisodes: List<String> = emptyList(),
     val personalRating: Int = 0,
     val personalReview: String = "",
     val seasonNotes: List<SeasonNote> = emptyList(),
@@ -118,10 +123,69 @@ data class MediaItem(
         return seasons.sumOf { it.episodeCount.coerceAtLeast(0) }
     }
 
-    fun watchedEpisodesCount(): Int {
-        if (mediaType == "movie") return if (bucket == MediaBucket.WATCHED.value) 1 else 0
+    fun episodeKey(season: Int, episode: Int): String = "$season:$episode"
+
+    fun materializedWatchedEpisodeKeys(): MutableSet<String> {
+        if (watchedEpisodes.isNotEmpty()) {
+            return watchedEpisodes.toMutableSet()
+        }
+        val set = mutableSetOf<String>()
+        if (mediaType != "tv") return set
         val seasons = (if (regularSeasons().isNotEmpty()) regularSeasons() else seasonsMap)
             .sortedBy { it.seasonNumber }
+        if (bucket == MediaBucket.WATCHED.value) {
+            seasons.forEach { s ->
+                for (ep in 1..s.episodeCount.coerceAtLeast(0)) {
+                    set.add(episodeKey(s.seasonNumber, ep))
+                }
+            }
+            return set
+        }
+        if (bucket != MediaBucket.WATCHING.value) return set
+        if (seasons.isEmpty()) {
+            for (ep in 1..currentEpisode.coerceAtLeast(0)) {
+                set.add(episodeKey(currentSeason, ep))
+            }
+            return set
+        }
+        for (season in seasons) {
+            when {
+                season.seasonNumber < currentSeason -> {
+                    for (ep in 1..season.episodeCount.coerceAtLeast(0)) {
+                        set.add(episodeKey(season.seasonNumber, ep))
+                    }
+                }
+                season.seasonNumber == currentSeason -> {
+                    val limit = currentEpisode.coerceIn(0, season.episodeCount.coerceAtLeast(currentEpisode))
+                    for (ep in 1..limit) {
+                        set.add(episodeKey(season.seasonNumber, ep))
+                    }
+                }
+            }
+        }
+        return set
+    }
+
+    fun isEpisodeWatched(season: Int, episode: Int): Boolean {
+        if (bucket == MediaBucket.WATCHED.value) return true
+        if (watchedEpisodes.isNotEmpty()) {
+            return watchedEpisodes.contains(episodeKey(season, episode))
+        }
+        return bucket == MediaBucket.WATCHING.value &&
+            (season < currentSeason || (season == currentSeason && episode <= currentEpisode))
+    }
+
+    fun watchedEpisodesCount(): Int {
+        if (mediaType == "movie") return if (bucket == MediaBucket.WATCHED.value) 1 else 0
+        if (bucket != MediaBucket.WATCHED.value && watchedEpisodes.isNotEmpty()) {
+            return watchedEpisodes.distinct().size
+        }
+        val seasons = (if (regularSeasons().isNotEmpty()) regularSeasons() else seasonsMap)
+            .sortedBy { it.seasonNumber }
+        if (bucket == MediaBucket.WATCHED.value) {
+            val total = totalEpisodesCount()
+            return if (total > 0) total else currentEpisode.coerceAtLeast(watchedEpisodes.size)
+        }
         if (seasons.isEmpty()) return currentEpisode.coerceAtLeast(0)
         var total = 0
         for (season in seasons) {
@@ -133,6 +197,24 @@ data class MediaItem(
             }
         }
         return total
+    }
+
+    fun estimatedWatchMinutes(includeRewatches: Boolean = true): Int {
+        val rewatches = if (includeRewatches) rewatchCount.coerceAtLeast(0) else 0
+        return if (mediaType == "movie") {
+            val perWatch = if (runtimeMinutes > 0) runtimeMinutes else 110
+            val count = (if (bucket == MediaBucket.WATCHED.value) 1 else 0) + rewatches
+            count * perWatch
+        } else {
+            val perEp = when {
+                runtimeMinutes > 0 -> runtimeMinutes
+                categoryEnum() == MediaCategory.ANIMATION -> 24
+                else -> 42
+            }
+            val baseEps = watchedEpisodesCount()
+            val fullSeriesEps = totalEpisodesCount().coerceAtLeast(baseEps)
+            (baseEps + (rewatches * fullSeriesEps)) * perEp
+        }
     }
 
     fun progressFraction(): Float {
@@ -211,6 +293,9 @@ data class MediaItem(
             "memoryNote" to memoryNote.take(2000),
             "sourceTag" to sourceTag.take(60),
             "genres" to genres.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(20),
+            "playlists" to playlists.map { it.trim().take(50) }.filter { it.isNotEmpty() }.distinct().take(20),
+            "runtimeMinutes" to runtimeMinutes.coerceIn(0, 1000),
+            "watchedEpisodes" to watchedEpisodes.map { it.trim().take(16) }.filter { it.isNotEmpty() }.distinct().take(3000),
             "personalRating" to personalRating.coerceIn(0, 5),
             "personalReview" to personalReview.take(2000),
             "seasonNotes" to seasonNotes.take(200).map {

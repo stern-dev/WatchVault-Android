@@ -495,6 +495,20 @@ fun MediaCard(
                                 contentColor = VaultAmber
                             )
                         }
+                        item.playlists.take(2).forEach { playlist ->
+                            PillBadge(
+                                text = playlist,
+                                containerColor = VaultEmerald.copy(alpha = 0.18f),
+                                contentColor = VaultEmerald
+                            )
+                        }
+                        if (item.playlists.size > 2) {
+                            PillBadge(
+                                text = "+${item.playlists.size - 2} lists",
+                                containerColor = VaultEmerald.copy(alpha = 0.14f),
+                                contentColor = VaultEmerald
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))

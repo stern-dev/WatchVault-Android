@@ -80,28 +80,35 @@ class ReleaseCheckWorker(
                     collectionName = details.collectionName,
                     sequelInfo = details.sequelInfo,
                     nextReleaseDate = details.nextReleaseDate,
-                    hasNewUpdate = item.hasNewUpdate || hasNew
+                    hasNewUpdate = item.hasNewUpdate || hasNew,
+                    runtimeMinutes = details.runtimeMinutes
                 )
             }
             mediaRepo.saveSyncedPreferences(
                 userId = uid,
                 sourceTags = syncedPrefs.sourceTags,
+                customPlaylists = syncedPrefs.customPlaylists,
                 includeSpecials = syncedPrefs.includeSpecials,
                 autoCheckReleases = syncedPrefs.autoCheckReleases,
                 markReleaseCheckNow = true
             )
         }
 
-        // Background genre backfill for up to 5 older titles missing genres
-        val missingGenres = items.filter { it.genres.isEmpty() }.take(5)
-        for (legacy in missingGenres) {
+        // Background genre & runtime backfill for up to 5 older titles missing metadata
+        val missingMeta = items.filter { it.genres.isEmpty() || it.runtimeMinutes <= 0 }.take(5)
+        for (legacy in missingMeta) {
             val details = tmdbService.fetchFullDetails(
                 tmdbId = legacy.tmdbId,
                 mediaType = legacy.mediaType,
                 includeSpecials = syncedPrefs.includeSpecials
             ).getOrNull() ?: continue
-            if (details.genres.isNotEmpty()) {
-                mediaRepo.updateGenres(uid, legacy.id, details.genres)
+            if (details.genres.isNotEmpty() || details.runtimeMinutes > 0) {
+                mediaRepo.updateGenresAndRuntime(
+                    userId = uid,
+                    itemId = legacy.id,
+                    genres = if (legacy.genres.isEmpty()) details.genres else emptyList(),
+                    runtimeMinutes = if (legacy.runtimeMinutes <= 0) details.runtimeMinutes else 0
+                )
             }
         }
 

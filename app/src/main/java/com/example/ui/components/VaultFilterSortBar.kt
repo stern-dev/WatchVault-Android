@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -49,6 +50,7 @@ import com.example.model.MediaCategory
 import com.example.model.MediaItem
 import com.example.ui.VaultSortOption
 import com.example.ui.theme.VaultCrimson
+import com.example.ui.theme.VaultEmerald
 import com.example.ui.theme.VaultGlassSpecularStart
 import com.example.ui.theme.VaultIndigo
 import com.example.ui.theme.VaultIndigoSoft
@@ -64,11 +66,15 @@ fun VaultFilterSortBar(
     selectedCategory: MediaCategory?,
     selectedSourceTag: String?,
     availableTags: List<String>,
+    selectedPlaylist: String? = null,
+    availablePlaylists: List<String> = emptyList(),
     searchQuery: String,
     sortOption: VaultSortOption,
     defaultSearchExpanded: Boolean = false,
     onSelectCategory: (MediaCategory?) -> Unit,
     onSelectSourceTag: (String?) -> Unit,
+    onSelectPlaylist: (String?) -> Unit = {},
+    onManagePlaylists: (() -> Unit)? = null,
     onSearchQueryChange: (String) -> Unit,
     onSelectSortOption: (VaultSortOption) -> Unit,
     modifier: Modifier = Modifier
@@ -259,6 +265,86 @@ fun VaultFilterSortBar(
             }
         }
 
+        // Row 2b: Custom Playlist Filter Chips
+        if (availablePlaylists.isNotEmpty() || selectedPlaylist != null) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    FilterChip(
+                        selected = selectedPlaylist == null,
+                        onClick = { onSelectPlaylist(null) },
+                        label = { Text("All Lists") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = VaultEmerald.copy(alpha = 0.82f),
+                            selectedLabelColor = VaultTextPrimary,
+                            selectedLeadingIconColor = VaultTextPrimary,
+                            containerColor = VaultSurface.copy(alpha = 0.58f),
+                            labelColor = VaultTextSecondary,
+                            iconColor = VaultEmerald
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selectedPlaylist == null,
+                            borderColor = VaultGlassSpecularStart.copy(alpha = 0.35f),
+                            selectedBorderColor = VaultEmerald
+                        )
+                    )
+                }
+                items(availablePlaylists) { playlist ->
+                    val isPlaylistSelected = selectedPlaylist.equals(playlist, ignoreCase = true)
+                    FilterChip(
+                        selected = isPlaylistSelected,
+                        onClick = {
+                            onSelectPlaylist(if (isPlaylistSelected) null else playlist)
+                        },
+                        label = { Text(playlist) },
+                        modifier = Modifier.testTag("playlist_chip_${bucket.value}_$playlist"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = VaultEmerald.copy(alpha = 0.82f),
+                            selectedLabelColor = VaultTextPrimary,
+                            containerColor = VaultSurface.copy(alpha = 0.58f),
+                            labelColor = VaultTextSecondary
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isPlaylistSelected,
+                            borderColor = VaultGlassSpecularStart.copy(alpha = 0.35f),
+                            selectedBorderColor = VaultEmerald
+                        )
+                    )
+                }
+                if (onManagePlaylists != null) {
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = onManagePlaylists,
+                            label = { Text("+ Lists") },
+                            modifier = Modifier.testTag("manage_playlists_chip_${bucket.value}"),
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = VaultSurface.copy(alpha = 0.58f),
+                                labelColor = VaultIndigoSoft
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = false,
+                                borderColor = VaultIndigoSoft.copy(alpha = 0.4f)
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
         // Row 3: Expandable In-Vault Search Input
         AnimatedVisibility(visible = searchExpanded) {
             OutlinedTextField(
@@ -335,19 +421,24 @@ fun filterAndSortMediaItems(
     selectedCategory: MediaCategory?,
     selectedSourceTag: String?,
     searchQuery: String,
-    sortOption: VaultSortOption
+    sortOption: VaultSortOption,
+    selectedPlaylist: String? = null
 ): List<MediaItem> {
     val q = searchQuery.trim()
     val filtered = items.filter { item ->
         val catOk = selectedCategory == null || item.categoryEnum() == selectedCategory
         val tagOk = selectedSourceTag == null || item.sourceTag.equals(selectedSourceTag, ignoreCase = true)
+        val playlistOk = selectedPlaylist == null || item.playlists.any {
+            it.equals(selectedPlaylist, ignoreCase = true)
+        }
         val queryOk = q.isEmpty() ||
             item.title.contains(q, ignoreCase = true) ||
             item.memoryNote.contains(q, ignoreCase = true) ||
             item.collectionName.orEmpty().contains(q, ignoreCase = true) ||
             item.sequelInfo.orEmpty().contains(q, ignoreCase = true) ||
-            item.personalReview.contains(q, ignoreCase = true)
-        catOk && tagOk && queryOk
+            item.personalReview.contains(q, ignoreCase = true) ||
+            item.playlists.any { it.contains(q, ignoreCase = true) }
+        catOk && tagOk && playlistOk && queryOk
     }
 
     return when (sortOption) {

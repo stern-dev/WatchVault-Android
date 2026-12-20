@@ -171,6 +171,7 @@ class MediaRepository(
     suspend fun saveSyncedPreferences(
         userId: String,
         sourceTags: List<String>,
+        customPlaylists: List<String>? = null,
         includeSpecials: Boolean,
         autoCheckReleases: Boolean,
         markReleaseCheckNow: Boolean = false
@@ -180,6 +181,7 @@ class MediaRepository(
             val uid = requireUserId()
             check(uid == userId) { "Signed-in user changed; refusing cross-user write." }
             val cleanTags = sourceTags.map { it.trim().take(60) }.filter { it.isNotEmpty() }.distinct().take(50)
+            val cleanPlaylists = customPlaylists?.map { it.trim().take(50) }?.filter { it.isNotEmpty() }?.distinct()?.take(30)
             val ref = prefsDocument(uid)
             val existing = ref.get().await()
             if (existing.exists()) {
@@ -189,6 +191,9 @@ class MediaRepository(
                     "autoCheckReleases" to autoCheckReleases,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (cleanPlaylists != null) {
+                    updates["customPlaylists"] = cleanPlaylists
+                }
                 if (markReleaseCheckNow) {
                     updates["lastReleaseCheckAt"] = FieldValue.serverTimestamp()
                 }
@@ -197,6 +202,7 @@ class MediaRepository(
                 val payload = mutableMapOf<String, Any>(
                     "userId" to uid,
                     "sourceTags" to cleanTags,
+                    "customPlaylists" to (cleanPlaylists ?: SyncedPreferences.DEFAULT_PLAYLISTS),
                     "includeSpecials" to includeSpecials,
                     "autoCheckReleases" to autoCheckReleases,
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -239,11 +245,15 @@ class MediaRepository(
             }
 
             if (existingSnap.exists()) {
+                val cleanPlaylists = item.playlists.map { it.trim().take(50) }.filter { it.isNotEmpty() }.distinct().take(20)
+                val cleanWatched = item.watchedEpisodes.map { it.trim().take(16) }.filter { it.isNotEmpty() }.distinct().take(3000)
                 val updates = mutableMapOf<String, Any>(
                     "bucket" to item.bucket,
                     "category" to item.category.take(30),
                     "currentSeason" to item.currentSeason.coerceIn(0, 1000),
                     "currentEpisode" to item.currentEpisode.coerceIn(0, 10000),
+                    "playlists" to cleanPlaylists,
+                    "watchedEpisodes" to cleanWatched,
                     "hasNewUpdate" to item.hasNewUpdate,
                     "pinned" to item.pinned,
                     "rewatchCount" to item.rewatchCount.coerceIn(0, 10000),
@@ -251,6 +261,9 @@ class MediaRepository(
                     "sourceTag" to item.sourceTag.take(60),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (item.runtimeMinutes > 0) {
+                    updates["runtimeMinutes"] = item.runtimeMinutes.coerceIn(0, 1000)
+                }
                 val cleanGenres = item.genres.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(20)
                 if (cleanGenres.isNotEmpty()) {
                     updates["genres"] = cleanGenres
@@ -320,10 +333,16 @@ class MediaRepository(
                 }
             }
 
+            val watchedSet = item.materializedWatchedEpisodeKeys()
+            if (targetEpisode > 0) {
+                watchedSet.add(item.episodeKey(targetSeason, targetEpisode))
+            }
+
             itemsCollection(uid).document(item.id).update(
                 mapOf(
                     "currentSeason" to targetSeason.coerceIn(0, 1000),
                     "currentEpisode" to targetEpisode.coerceIn(0, 10000),
+                    "watchedEpisodes" to watchedSet.take(3000),
                     "hasNewUpdate" to false,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -332,7 +351,11 @@ class MediaRepository(
             if (promptNeeded) {
                 Result.success(
                     EpisodeAdvanceResult.SeasonFinishedPrompt(
-                        item.copy(currentSeason = targetSeason, currentEpisode = targetEpisode)
+                        item.copy(
+                            currentSeason = targetSeason,
+                            currentEpisode = targetEpisode,
+                            watchedEpisodes = watchedSet.toList()
+                        )
                     )
                 )
             } else {
@@ -372,10 +395,14 @@ class MediaRepository(
                 }
             }
 
+            val watchedSet = item.materializedWatchedEpisodeKeys()
+            watchedSet.remove(item.episodeKey(item.currentSeason, item.currentEpisode))
+
             itemsCollection(uid).document(item.id).update(
                 mapOf(
                     "currentSeason" to targetSeason.coerceIn(0, 1000),
                     "currentEpisode" to targetEpisode.coerceIn(0, 10000),
+                    "watchedEpisodes" to watchedSet.take(3000),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -390,20 +417,42 @@ class MediaRepository(
 
     suspend fun setSeasonAndEpisode(
         userId: String,
-        itemId: String,
+        item: MediaItem,
         season: Int,
         episode: Int
     ): Result<Unit> {
-        val docPath = "users/$userId/media_items/$itemId"
+        val docPath = "users/$userId/media_items/${item.id}"
         return try {
             val uid = requireUserId()
             check(uid == userId) { "Signed-in user changed; refusing cross-user write." }
-            require(itemId.isNotBlank()) { "Item ID must not be blank" }
+            require(item.id.isNotBlank()) { "Item ID must not be blank" }
 
-            itemsCollection(uid).document(itemId).update(
+            val seasons = (if (item.regularSeasons().isNotEmpty()) item.regularSeasons() else item.seasonsMap)
+                .sortedBy { it.seasonNumber }
+            val watchedSet = item.materializedWatchedEpisodeKeys()
+            if (seasons.isNotEmpty()) {
+                for (s in seasons) {
+                    if (s.seasonNumber < season) {
+                        for (e in 1..s.episodeCount.coerceAtLeast(0)) {
+                            watchedSet.add(item.episodeKey(s.seasonNumber, e))
+                        }
+                    } else if (s.seasonNumber == season) {
+                        for (e in 1..episode.coerceAtLeast(0)) {
+                            watchedSet.add(item.episodeKey(season, e))
+                        }
+                    }
+                }
+            } else {
+                for (e in 1..episode.coerceAtLeast(0)) {
+                    watchedSet.add(item.episodeKey(season, e))
+                }
+            }
+
+            itemsCollection(uid).document(item.id).update(
                 mapOf(
                     "currentSeason" to season.coerceIn(0, 1000),
                     "currentEpisode" to episode.coerceIn(0, 10000),
+                    "watchedEpisodes" to watchedSet.take(3000),
                     "hasNewUpdate" to false,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -415,6 +464,110 @@ class MediaRepository(
             handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
+    }
+
+    suspend fun toggleEpisodeWatched(
+        userId: String,
+        item: MediaItem,
+        season: Int,
+        episode: Int
+    ): Result<Boolean> {
+        val docPath = "users/$userId/media_items/${item.id}"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Signed-in user changed; refusing cross-user write." }
+            require(item.id.isNotBlank()) { "Item ID must not be blank" }
+
+            val key = item.episodeKey(season, episode)
+            val watchedSet = item.materializedWatchedEpisodeKeys()
+            val nowWatched = if (watchedSet.contains(key)) {
+                watchedSet.remove(key)
+                false
+            } else {
+                watchedSet.add(key)
+                true
+            }
+
+            val latestPair = highestWatchedPair(watchedSet)
+            val nextSeason = if (nowWatched && (season > item.currentSeason || (season == item.currentSeason && episode > item.currentEpisode))) {
+                season
+            } else {
+                latestPair?.first ?: item.currentSeason.coerceAtLeast(1)
+            }
+            val nextEpisode = if (nowWatched && (season > item.currentSeason || (season == item.currentSeason && episode > item.currentEpisode))) {
+                episode
+            } else {
+                latestPair?.second ?: 0
+            }
+
+            itemsCollection(uid).document(item.id).update(
+                mapOf(
+                    "currentSeason" to nextSeason.coerceIn(0, 1000),
+                    "currentEpisode" to nextEpisode.coerceIn(0, 10000),
+                    "watchedEpisodes" to watchedSet.take(3000),
+                    "hasNewUpdate" to false,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(nowWatched)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setSeasonWatchedState(
+        userId: String,
+        item: MediaItem,
+        season: Int,
+        episodeCount: Int,
+        markWatched: Boolean
+    ): Result<Unit> {
+        val docPath = "users/$userId/media_items/${item.id}"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Signed-in user changed; refusing cross-user write." }
+            require(item.id.isNotBlank()) { "Item ID must not be blank" }
+
+            val watchedSet = item.materializedWatchedEpisodeKeys()
+            for (ep in 1..episodeCount.coerceAtLeast(0)) {
+                val key = item.episodeKey(season, ep)
+                if (markWatched) watchedSet.add(key) else watchedSet.remove(key)
+            }
+
+            val latestPair = highestWatchedPair(watchedSet)
+            val nextSeason = latestPair?.first ?: season.coerceAtLeast(1)
+            val nextEpisode = latestPair?.second ?: 0
+
+            itemsCollection(uid).document(item.id).update(
+                mapOf(
+                    "currentSeason" to nextSeason.coerceIn(0, 1000),
+                    "currentEpisode" to nextEpisode.coerceIn(0, 10000),
+                    "watchedEpisodes" to watchedSet.take(3000),
+                    "hasNewUpdate" to false,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    private fun highestWatchedPair(keys: Set<String>): Pair<Int, Int>? {
+        return keys.mapNotNull { raw ->
+            val parts = raw.split(":")
+            if (parts.size == 2) {
+                val s = parts[0].toIntOrNull()
+                val e = parts[1].toIntOrNull()
+                if (s != null && e != null) s to e else null
+            } else null
+        }.maxWithOrNull(compareBy<Pair<Int, Int>> { it.first }.thenBy { it.second })
     }
 
     suspend fun updateInlineMemoryNote(
@@ -480,10 +633,11 @@ class MediaRepository(
         }
     }
 
-    suspend fun updateGenres(
+    suspend fun updateGenresAndRuntime(
         userId: String,
         itemId: String,
-        genres: List<String>
+        genres: List<String>,
+        runtimeMinutes: Int = 0
     ): Result<Unit> {
         val docPath = "users/$userId/media_items/$itemId"
         return try {
@@ -492,11 +646,44 @@ class MediaRepository(
             require(itemId.isNotBlank()) { "Item ID must not be blank" }
 
             val cleanGenres = genres.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(20)
-            if (cleanGenres.isEmpty()) return Result.success(Unit)
+            val cleanRuntime = runtimeMinutes.coerceIn(0, 1000)
+            if (cleanGenres.isEmpty() && cleanRuntime <= 0) return Result.success(Unit)
 
+            val updates = mutableMapOf<String, Any>(
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (cleanGenres.isNotEmpty()) {
+                updates["genres"] = cleanGenres
+            }
+            if (cleanRuntime > 0) {
+                updates["runtimeMinutes"] = cleanRuntime
+            }
+
+            itemsCollection(uid).document(itemId).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateItemPlaylists(
+        userId: String,
+        itemId: String,
+        playlists: List<String>
+    ): Result<Unit> {
+        val docPath = "users/$userId/media_items/$itemId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Signed-in user changed; refusing cross-user write." }
+            require(itemId.isNotBlank()) { "Item ID must not be blank" }
+
+            val clean = playlists.map { it.trim().take(50) }.filter { it.isNotEmpty() }.distinct().take(20)
             itemsCollection(uid).document(itemId).update(
                 mapOf(
-                    "genres" to cleanGenres,
+                    "playlists" to clean,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -550,6 +737,7 @@ class MediaRepository(
                 "bucket" to MediaBucket.WATCHING.value,
                 "currentSeason" to if (item.mediaType == "tv") firstSeason else 1,
                 "currentEpisode" to 0,
+                "watchedEpisodes" to emptyList<String>(),
                 "hasNewUpdate" to false,
                 "pinned" to false,
                 "rewatchCount" to (item.rewatchCount + 1).coerceIn(1, 10000),
@@ -590,6 +778,7 @@ class MediaRepository(
                 val firstSeason = item.regularSeasons().firstOrNull()?.seasonNumber ?: 1
                 updates["currentSeason"] = firstSeason
                 updates["currentEpisode"] = 0
+                updates["watchedEpisodes"] = emptyList<String>()
             }
             if (targetBucket == MediaBucket.WATCHED) {
                 updates["watchedOrder"] = (item.watchedOrder ?: nextWatchedOrder).coerceAtLeast(1)
@@ -622,7 +811,8 @@ class MediaRepository(
         collectionName: String?,
         sequelInfo: String?,
         nextReleaseDate: String?,
-        hasNewUpdate: Boolean
+        hasNewUpdate: Boolean,
+        runtimeMinutes: Int = 0
     ): Result<Unit> {
         val docPath = "users/$userId/media_items/$itemId"
         return try {
@@ -641,6 +831,9 @@ class MediaRepository(
                 "hasNewUpdate" to hasNewUpdate,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (runtimeMinutes > 0) {
+                updates["runtimeMinutes"] = runtimeMinutes.coerceIn(0, 1000)
+            }
             updates["posterPath"] = posterPath?.take(500) ?: FieldValue.delete()
             updates["collectionId"] = collectionId ?: FieldValue.delete()
             updates["collectionName"] = collectionName?.take(250) ?: FieldValue.delete()
@@ -733,6 +926,45 @@ class MediaRepository(
                         itemsCollection(uid).document(item.id),
                         mapOf(
                             "sourceTag" to cleanTag,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(items.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, colPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun batchAssignPlaylist(
+        userId: String,
+        items: List<MediaItem>,
+        playlistName: String,
+        add: Boolean = true
+    ): Result<Int> {
+        val cleanName = playlistName.trim().take(50)
+        if (items.isEmpty() || cleanName.isEmpty()) return Result.success(0)
+        val colPath = "users/$userId/media_items"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Signed-in user changed; refusing cross-user write." }
+            items.chunked(450).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { item ->
+                    val updated = if (add) {
+                        (item.playlists + cleanName).map { it.trim().take(50) }.filter { it.isNotEmpty() }.distinct().take(20)
+                    } else {
+                        item.playlists.filterNot { it.equals(cleanName, ignoreCase = true) }
+                    }
+                    batch.update(
+                        itemsCollection(uid).document(item.id),
+                        mapOf(
+                            "playlists" to updated,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )

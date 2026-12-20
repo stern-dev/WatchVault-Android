@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -94,22 +95,80 @@ import com.example.ui.theme.VaultTextPrimary
 import com.example.ui.theme.VaultTextSecondary
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TitleDetailSheet(
     item: MediaItem,
     detailState: RichDetailUiState,
+    availablePlaylists: List<String> = emptyList(),
     findExistingItem: (Long, String?) -> MediaItem?,
     onQuickAddSequel: (TmdbFranchisePart) -> Unit,
     onQuickAddSimilar: (TmdbSearchCandidate) -> Unit,
     onOpenExistingItem: (MediaItem) -> Unit,
     onLoadSeasonEpisodes: (Int) -> Unit,
     onJumpToEpisode: (season: Int, episode: Int) -> Unit,
+    onToggleEpisodeWatched: (season: Int, episode: Int) -> Unit = { _, _ -> },
+    onSetSeasonWatched: (season: Int, episodeCount: Int, markWatched: Boolean) -> Unit = { _, _, _ -> },
+    onTogglePlaylist: (String) -> Unit = {},
     onSavePersonalFeedback: (rating: Int, review: String, seasonNotes: List<SeasonNote>) -> Unit,
     onOpenQuickEdit: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = frostedSheetContainerColor(),
+        scrimColor = frostedScrimColor(),
+        contentColor = VaultTextPrimary,
+        dragHandle = { FrostedSheetDragHandle() }
+    ) {
+        TitleDetailContent(
+            item = item,
+            detailState = detailState,
+            availablePlaylists = availablePlaylists,
+            findExistingItem = findExistingItem,
+            onQuickAddSequel = onQuickAddSequel,
+            onQuickAddSimilar = onQuickAddSimilar,
+            onOpenExistingItem = onOpenExistingItem,
+            onLoadSeasonEpisodes = onLoadSeasonEpisodes,
+            onJumpToEpisode = onJumpToEpisode,
+            onToggleEpisodeWatched = onToggleEpisodeWatched,
+            onSetSeasonWatched = onSetSeasonWatched,
+            onTogglePlaylist = onTogglePlaylist,
+            onSavePersonalFeedback = onSavePersonalFeedback,
+            onOpenQuickEdit = onOpenQuickEdit,
+            showEmbeddedClose = false,
+            onClose = onDismiss,
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TitleDetailContent(
+    item: MediaItem,
+    detailState: RichDetailUiState,
+    availablePlaylists: List<String> = emptyList(),
+    findExistingItem: (Long, String?) -> MediaItem?,
+    onQuickAddSequel: (TmdbFranchisePart) -> Unit,
+    onQuickAddSimilar: (TmdbSearchCandidate) -> Unit,
+    onOpenExistingItem: (MediaItem) -> Unit,
+    onLoadSeasonEpisodes: (Int) -> Unit,
+    onJumpToEpisode: (season: Int, episode: Int) -> Unit,
+    onToggleEpisodeWatched: (season: Int, episode: Int) -> Unit = { _, _ -> },
+    onSetSeasonWatched: (season: Int, episodeCount: Int, markWatched: Boolean) -> Unit = { _, _, _ -> },
+    onTogglePlaylist: (String) -> Unit = {},
+    onSavePersonalFeedback: (rating: Int, review: String, seasonNotes: List<SeasonNote>) -> Unit,
+    onOpenQuickEdit: () -> Unit,
+    showEmbeddedClose: Boolean = false,
+    onClose: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
     val context = LocalContext.current
 
     var draftRating by remember(item.id, item.personalRating) { mutableIntStateOf(item.personalRating) }
@@ -142,6 +201,17 @@ fun TitleDetailSheet(
     var isTrailerPlaying by remember(item.id) { mutableStateOf(false) }
     var trailerError by remember(item.id) { mutableStateOf(false) }
 
+    val allPlaylists = remember(availablePlaylists, item.playlists) {
+        val merged = mutableListOf<String>()
+        (availablePlaylists + item.playlists).forEach { name ->
+            val clean = name.trim()
+            if (clean.isNotEmpty() && merged.none { it.equals(clean, ignoreCase = true) }) {
+                merged.add(clean)
+            }
+        }
+        merged
+    }
+
     val openExternalYouTube = {
         if (!trailerKey.isNullOrBlank()) {
             val ytIntent = Intent(
@@ -155,24 +225,37 @@ fun TitleDetailSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = frostedSheetContainerColor(),
-        scrimColor = frostedScrimColor(),
-        contentColor = VaultTextPrimary,
-        dragHandle = { FrostedSheetDragHandle() }
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = if (showEmbeddedClose) 16.dp else 0.dp)
+            .padding(bottom = 28.dp)
+            .testTag("title_detail_sheet"),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp)
-                .testTag("title_detail_sheet"),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
+        if (showEmbeddedClose) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${item.bucketEnum().label} • Title Details",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = VaultIndigoSoft
+                )
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.testTag("close_split_detail_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Close details pane",
+                        tint = VaultTextSecondary
+                    )
+                }
+            }
+        }
             // Backdrop Hero OR Embedded YouTube Trailer Player
             Crossfade(
                 targetState = isTrailerPlaying && !trailerKey.isNullOrBlank(),
@@ -473,6 +556,63 @@ fun TitleDetailSheet(
                 }
             }
 
+            if (allPlaylists.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
+                            contentDescription = null,
+                            tint = VaultEmerald,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Custom Playlists",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = VaultTextSecondary
+                        )
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        allPlaylists.forEach { playlist ->
+                            val isInList = item.playlists.any { it.equals(playlist, ignoreCase = true) }
+                            FilterChip(
+                                selected = isInList,
+                                onClick = { onTogglePlaylist(playlist) },
+                                label = { Text(playlist) },
+                                leadingIcon = if (isInList) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null,
+                                modifier = Modifier.testTag("detail_playlist_chip_$playlist"),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = VaultEmerald.copy(alpha = 0.85f),
+                                    selectedLabelColor = VaultTextPrimary,
+                                    selectedLeadingIconColor = VaultTextPrimary,
+                                    containerColor = VaultSurfaceElevated.copy(alpha = 0.6f),
+                                    labelColor = VaultTextSecondary
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isInList,
+                                    borderColor = VaultGlassSpecularStart.copy(alpha = 0.35f),
+                                    selectedBorderColor = VaultEmerald
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
             // TMDB Genres + Overview
             val displayGenres = details?.genres?.takeIf { it.isNotEmpty() } ?: item.genres
             if (displayGenres.isNotEmpty()) {
@@ -554,7 +694,9 @@ fun TitleDetailSheet(
                         selectedSeason = sNum
                         onLoadSeasonEpisodes(sNum)
                     },
-                    onJumpToEpisode = onJumpToEpisode
+                    onJumpToEpisode = onJumpToEpisode,
+                    onToggleEpisodeWatched = onToggleEpisodeWatched,
+                    onSetSeasonWatched = onSetSeasonWatched
                 )
             }
 
@@ -858,4 +1000,4 @@ fun TitleDetailSheet(
             }
         }
     }
-}
+

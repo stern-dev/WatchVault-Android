@@ -28,6 +28,9 @@ service cloud.firestore {
              data.mediaType in ['movie', 'tv'] &&
              data.category in ['Movie', 'TV Show', 'Animation'] &&
              (!('genres' in data) || (data.genres is list && data.genres.size() <= 20 && (data.genres.size() == 0 || (data.genres[0] is string && data.genres[0].size() <= 40)))) &&
+             (!('playlists' in data) || (data.playlists is list && data.playlists.size() <= 20 && (data.playlists.size() == 0 || (data.playlists[0] is string && data.playlists[0].size() <= 50)))) &&
+             (!('runtimeMinutes' in data) || (data.runtimeMinutes is int && data.runtimeMinutes >= 0 && data.runtimeMinutes <= 1000)) &&
+             (!('watchedEpisodes' in data) || (data.watchedEpisodes is list && data.watchedEpisodes.size() <= 3000 && (data.watchedEpisodes.size() == 0 || (data.watchedEpisodes[0] is string && data.watchedEpisodes[0].size() <= 16)))) &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 300 &&
              (!('posterPath' in data) || data.posterPath == null || (data.posterPath is string && data.posterPath.size() <= 500)) &&
              data.releaseYear is string && data.releaseYear.size() <= 20 &&
@@ -64,6 +67,7 @@ service cloud.firestore {
       return data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
              data.sourceTags is list && data.sourceTags.size() <= 50 &&
              (data.sourceTags.size() == 0 || data.sourceTags[0] is string) &&
+             (!('customPlaylists' in data) || (data.customPlaylists is list && data.customPlaylists.size() <= 30 && (data.customPlaylists.size() == 0 || (data.customPlaylists[0] is string && data.customPlaylists[0].size() <= 50)))) &&
              data.includeSpecials is bool &&
              data.autoCheckReleases is bool &&
              (!('lastReleaseCheckAt' in data) || data.lastReleaseCheckAt == null || (data.lastReleaseCheckAt is timestamp && data.lastReleaseCheckAt <= request.time));
@@ -85,7 +89,8 @@ service cloud.firestore {
                          'memoryNote', 'sourceTag', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'tmdbId', 'mediaType', 'category', 'genres', 'title',
+                         'userId', 'tmdbId', 'mediaType', 'category', 'genres', 'playlists',
+                         'runtimeMinutes', 'watchedEpisodes', 'title',
                          'posterPath', 'releaseYear', 'bucket', 'currentSeason',
                          'currentEpisode', 'seasonsMap', 'totalSeasons', 'seriesStatus',
                          'collectionId', 'collectionName', 'sequelInfo', 'nextReleaseDate',
@@ -108,18 +113,18 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        (
-                         // Action 1: Log +1 / -1 episode or season/episode picker jump
-                         incoming().diff(existing()).affectedKeys().hasOnly(['currentSeason', 'currentEpisode', 'hasNewUpdate', 'updatedAt']) ||
-                         // Action 2: Inline memory note, category, source tag, season notes, or pin toggle
-                         incoming().diff(existing()).affectedKeys().hasOnly(['memoryNote', 'category', 'sourceTag', 'pinned', 'seasonNotes', 'updatedAt']) ||
-                         // Action 3: Sync TMDB release check / seasons / sequel / air date info
-                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'posterPath', 'releaseYear', 'genres', 'seasonsMap', 'totalSeasons', 'seriesStatus', 'collectionId', 'collectionName', 'sequelInfo', 'nextReleaseDate', 'hasNewUpdate', 'updatedAt']) ||
+                         // Action 1: Log +1 / -1 episode, Episode Picker jump, or episode checklists
+                         incoming().diff(existing()).affectedKeys().hasOnly(['currentSeason', 'currentEpisode', 'watchedEpisodes', 'hasNewUpdate', 'updatedAt']) ||
+                         // Action 2: Inline memory note, category, source tag, season notes, playlists, or pin toggle
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memoryNote', 'category', 'sourceTag', 'pinned', 'seasonNotes', 'playlists', 'updatedAt']) ||
+                         // Action 3: Sync TMDB release check / seasons / runtime / sequel / air date info
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'posterPath', 'releaseYear', 'genres', 'runtimeMinutes', 'seasonsMap', 'totalSeasons', 'seriesStatus', 'collectionId', 'collectionName', 'sequelInfo', 'nextReleaseDate', 'hasNewUpdate', 'updatedAt']) ||
                          // Action 4: Move between buckets / mark watched / rewatch / full configure
-                         incoming().diff(existing()).affectedKeys().hasOnly(['bucket', 'category', 'genres', 'currentSeason', 'currentEpisode', 'hasNewUpdate', 'pinned', 'rewatchCount', 'memoryNote', 'sourceTag', 'personalRating', 'personalReview', 'seasonNotes', 'watchedOrder', 'completedAt', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['bucket', 'category', 'genres', 'runtimeMinutes', 'playlists', 'currentSeason', 'currentEpisode', 'watchedEpisodes', 'hasNewUpdate', 'pinned', 'rewatchCount', 'memoryNote', 'sourceTag', 'personalRating', 'personalReview', 'seasonNotes', 'watchedOrder', 'completedAt', 'updatedAt']) ||
                          // Action 5: Update personal rating, review, and per-season notes from Detail Sheet
                          incoming().diff(existing()).affectedKeys().hasOnly(['personalRating', 'personalReview', 'seasonNotes', 'memoryNote', 'updatedAt']) ||
-                         // Action 6: Lazy genre population when opening TitleDetailSheet
-                         incoming().diff(existing()).affectedKeys().hasOnly(['genres', 'updatedAt'])
+                         // Action 6: Lazy genre & runtime population when opening TitleDetailSheet or background check
+                         incoming().diff(existing()).affectedKeys().hasOnly(['genres', 'runtimeMinutes', 'updatedAt'])
                        );
 
       allow delete: if isSignedIn() && isValidId(itemId) && request.auth.uid == userId;
@@ -139,7 +144,7 @@ service cloud.firestore {
                          'autoCheckReleases', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'sourceTags', 'includeSpecials',
+                         'userId', 'sourceTags', 'customPlaylists', 'includeSpecials',
                          'autoCheckReleases', 'lastReleaseCheckAt',
                          'createdAt', 'updatedAt'
                        ]) &&
@@ -155,7 +160,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
-                         'sourceTags', 'includeSpecials', 'autoCheckReleases',
+                         'sourceTags', 'customPlaylists', 'includeSpecials', 'autoCheckReleases',
                          'lastReleaseCheckAt', 'updatedAt'
                        ]);
 

@@ -28,9 +28,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.DonutLarge
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -38,12 +45,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,19 +62,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.backup.WrappedCardSharer
+import com.example.data.backup.WrappedSummaryData
 import com.example.model.MediaBucket
 import com.example.model.MediaCategory
 import com.example.model.MediaItem
 import com.example.ui.theme.VaultAmber
+import com.example.ui.theme.VaultBackground
 import com.example.ui.theme.VaultCrimson
 import com.example.ui.theme.VaultEmerald
 import com.example.ui.theme.VaultGlassSpecularStart
@@ -99,6 +114,7 @@ private data class VaultSummaryStats(
     val watchedSeries: Int,
     val episodesLogged: Int,
     val totalRewatches: Int,
+    val totalWatchMinutes: Int,
     val ratedCount: Int,
     val averageRating: Double?,
     val categoryCounts: Map<MediaCategory, Int>,
@@ -125,9 +141,20 @@ fun VaultStatsSheet(
     items: List<MediaItem>,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedScope by remember { mutableStateOf(StatsScope.WATCHED) }
     var selectedGenre by remember(selectedScope) { mutableStateOf<String?>(null) }
+
+    val availableYears = remember(items) { WrappedCardSharer.availableYears(items) }
+    var selectedRecapYear by remember(availableYears) {
+        mutableIntStateOf(availableYears.firstOrNull() ?: 2026)
+    }
+    var showWrappedPreview by remember { mutableStateOf(false) }
+
+    val wrappedSummary = remember(items, selectedRecapYear) {
+        WrappedCardSharer.buildSummaryForYear(items, selectedRecapYear)
+    }
 
     val watchedCount = remember(items) {
         items.count { it.bucket == MediaBucket.WATCHED.value }
@@ -157,6 +184,7 @@ fun VaultStatsSheet(
             }
         }
         val totalRewatches = scopedItems.sumOf { it.rewatchCount }
+        val totalWatchMinutes = scopedItems.sumOf { it.estimatedWatchMinutes(includeRewatches = true) }
         val ratedItems = scopedItems.filter { it.personalRating > 0 }
         val avgRating = if (ratedItems.isNotEmpty()) {
             ratedItems.sumOf { it.personalRating }.toDouble() / ratedItems.size
@@ -243,6 +271,7 @@ fun VaultStatsSheet(
             watchedSeries = watchedSeries,
             episodesLogged = episodesLogged,
             totalRewatches = totalRewatches,
+            totalWatchMinutes = totalWatchMinutes,
             ratedCount = ratedItems.size,
             averageRating = avgRating,
             categoryCounts = categoryCounts,
@@ -372,6 +401,73 @@ fun VaultStatsSheet(
                     modifier = Modifier.weight(1f)
                 )
             }
+
+            // Total Watch Hours Banner
+            GlassSurface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("total_watch_time_card"),
+                shape = RoundedCornerShape(16.dp),
+                elevated = true,
+                tintColor = VaultIndigo
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Schedule,
+                            contentDescription = null,
+                            tint = VaultIndigoSoft,
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "Estimated Watch Time",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = VaultTextPrimary
+                            )
+                            val days = stats.totalWatchMinutes / (60.0 * 24.0)
+                            val daysSubtitle = if (stats.totalWatchMinutes <= 0) {
+                                "Start logging movies or episodes to tally hours"
+                            } else {
+                                String.format(Locale.US, "%.1f full days (incl. rewatches)", days)
+                            }
+                            Text(
+                                text = daysSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VaultTextSecondary
+                            )
+                        }
+                    }
+                    Text(
+                        text = WrappedCardSharer.formatWatchDuration(stats.totalWatchMinutes),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = VaultAmber
+                    )
+                }
+            }
+
+            // Yearly Recap & Shareable Wrapped Card Section
+            FrostedHairlineDivider()
+            YearlyRecapSection(
+                availableYears = availableYears,
+                selectedYear = selectedRecapYear,
+                summary = wrappedSummary,
+                onSelectYear = { selectedRecapYear = it },
+                onPreviewCard = { showWrappedPreview = true },
+                onShareImage = { WrappedCardSharer.shareWrappedImage(context, wrappedSummary) },
+                onShareText = { WrappedCardSharer.shareWrappedText(context, wrappedSummary) }
+            )
 
             // Genre Breakdown Section (Native Compose Donut + Movie vs TV Bars)
             FrostedHairlineDivider()
@@ -583,6 +679,382 @@ fun VaultStatsSheet(
             }
         }
     }
+
+    if (showWrappedPreview) {
+        WrappedPreviewDialog(
+            summary = wrappedSummary,
+            onShareImage = {
+                showWrappedPreview = false
+                WrappedCardSharer.shareWrappedImage(context, wrappedSummary)
+            },
+            onShareText = {
+                showWrappedPreview = false
+                WrappedCardSharer.shareWrappedText(context, wrappedSummary)
+            },
+            onDismiss = { showWrappedPreview = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun YearlyRecapSection(
+    availableYears: List<Int>,
+    selectedYear: Int,
+    summary: WrappedSummaryData,
+    onSelectYear: (Int) -> Unit,
+    onPreviewCard: () -> Unit,
+    onShareImage: () -> Unit,
+    onShareText: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("yearly_recap_section"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    tint = VaultAmber,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = "Yearly Recap & Wrapped",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = VaultTextPrimary
+                )
+            }
+            PillBadge(
+                text = "${summary.year}",
+                containerColor = VaultCrimson.copy(alpha = 0.22f),
+                contentColor = VaultCrimson
+            )
+        }
+
+        if (availableYears.size > 1) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                availableYears.forEach { year ->
+                    val isSelected = year == selectedYear
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onSelectYear(year) },
+                        label = { Text(year.toString()) },
+                        modifier = Modifier.testTag("recap_year_chip_$year"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = VaultCrimson,
+                            selectedLabelColor = VaultTextPrimary,
+                            containerColor = VaultSurfaceElevated.copy(alpha = 0.65f),
+                            labelColor = VaultTextSecondary
+                        )
+                    )
+                }
+            }
+        }
+
+        GlassSurface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            elevated = true,
+            borderOverride = glassSpecularBorder(width = 1.dp, accentGlow = VaultCrimson.copy(alpha = 0.65f))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                VaultCrimson.copy(alpha = 0.14f),
+                                VaultIndigo.copy(alpha = 0.18f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Column {
+                        Text(
+                            text = "${summary.year} Watch Time",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = VaultTextSecondary
+                        )
+                        Text(
+                            text = summary.totalHoursFormatted,
+                            style = MaterialTheme.typography.headlineLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = VaultTextPrimary
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = summary.daysEquivalent,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = VaultIndigoSoft,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "${summary.titlesCount} titles • ${summary.episodesLogged} eps",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VaultTextSecondary
+                        )
+                    }
+                }
+
+                if (summary.topGenres.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        summary.topGenres.forEachIndexed { idx, (genre, count) ->
+                            PillBadge(
+                                text = "#${idx + 1} $genre ($count)",
+                                containerColor = VaultSurfaceElevated,
+                                contentColor = if (idx == 0) VaultAmber else VaultTextPrimary
+                            )
+                        }
+                    }
+                }
+
+                if (!summary.topRatedTitle.isNullOrBlank() && summary.topRatedStars > 0) {
+                    Text(
+                        text = "Standout Pick: ${summary.topRatedTitle} (★ ${summary.topRatedStars}/5)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = VaultAmber,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onPreviewCard,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("preview_wrapped_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = glassSpecularBorder()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Image,
+                            contentDescription = null,
+                            tint = VaultIndigoSoft,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Preview", color = VaultTextPrimary)
+                    }
+                    Button(
+                        onClick = onShareImage,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("share_wrapped_image_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = VaultCrimson,
+                            contentColor = VaultTextPrimary
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Share,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Share Card")
+                    }
+                }
+
+                TextButton(
+                    onClick = onShareText,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .height(48.dp)
+                        .testTag("share_wrapped_text_button")
+                ) {
+                    Text("Share as Plain Text Instead", color = VaultIndigoSoft)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WrappedPreviewDialog(
+    summary: WrappedSummaryData,
+    onShareImage: () -> Unit,
+    onShareText: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = frostedDialogContainerColor(),
+        title = {
+            Text("WatchVault ${summary.year} Wrapped", color = VaultTextPrimary)
+        },
+        text = {
+            GlassSurface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("wrapped_card_preview_dialog"),
+                shape = RoundedCornerShape(18.dp),
+                elevated = true,
+                borderOverride = glassSpecularBorder(width = 1.5.dp, accentGlow = VaultCrimson)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    VaultBackground,
+                                    VaultIndigo.copy(alpha = 0.25f),
+                                    VaultBackground
+                                )
+                            )
+                        )
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "WATCHVAULT",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = VaultTextPrimary
+                        )
+                        PillBadge(
+                            text = "${summary.year} WRAPPED",
+                            containerColor = VaultCrimson,
+                            contentColor = VaultTextPrimary
+                        )
+                    }
+
+                    Text(
+                        text = summary.totalHoursFormatted,
+                        style = MaterialTheme.typography.displaySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = VaultTextPrimary
+                    )
+                    Text(
+                        text = "${summary.daysEquivalent} • Top Vibe: ${summary.topCategory}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = VaultIndigoSoft
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GlassSurface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            elevated = true
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = "${summary.titlesCount}",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = VaultEmerald
+                                )
+                                Text(
+                                    text = "Titles",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = VaultTextSecondary
+                                )
+                            }
+                        }
+                        GlassSurface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            elevated = true
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = "${summary.episodesLogged}",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = VaultCrimson
+                                )
+                                Text(
+                                    text = "Episodes",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = VaultTextSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    if (summary.topGenres.isNotEmpty()) {
+                        Text(
+                            text = "Top Genres: " + summary.topGenres.joinToString(", ") { it.first },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VaultTextPrimary
+                        )
+                    }
+                    if (!summary.topRatedTitle.isNullOrBlank() && summary.topRatedStars > 0) {
+                        Text(
+                            text = "Standout: ${summary.topRatedTitle} (★ ${summary.topRatedStars}/5)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = VaultAmber
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onShareImage,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = VaultCrimson,
+                    contentColor = VaultTextPrimary
+                ),
+                modifier = Modifier.testTag("wrapped_dialog_share_image")
+            ) {
+                Text("Share Image")
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = onShareText,
+                    modifier = Modifier.testTag("wrapped_dialog_share_text")
+                ) {
+                    Text("Share Text", color = VaultIndigoSoft)
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Close", color = VaultTextSecondary)
+                }
+            }
+        }
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

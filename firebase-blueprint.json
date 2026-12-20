@@ -27,6 +27,18 @@
           "type": "array",
           "description": "Optional TMDB genre names populated on add or detail view."
         },
+        "playlists": {
+          "type": "array",
+          "description": "Optional user-created custom playlist names assigned to this title."
+        },
+        "runtimeMinutes": {
+          "type": "integer",
+          "description": "Movie runtime or average TV episode runtime in minutes from TMDB."
+        },
+        "watchedEpisodes": {
+          "type": "array",
+          "description": "Optional explicit list of watched season:episode keys (e.g., 1:4) for per-episode checklists."
+        },
         "title": {
           "type": "string",
           "description": "Media title."
@@ -154,7 +166,7 @@
     },
     "UserPreferences": {
       "title": "UserPreferences",
-      "description": "Cross-device synced preferences including custom source tags and release check settings.",
+      "description": "Cross-device synced preferences including custom source tags and playlists.",
       "type": "object",
       "properties": {
         "userId": {
@@ -164,6 +176,10 @@
         "sourceTags": {
           "type": "array",
           "description": "Custom source tags synced across devices."
+        },
+        "customPlaylists": {
+          "type": "array",
+          "description": "User-created custom playlist names synced across devices."
         },
         "includeSpecials": {
           "type": "boolean",

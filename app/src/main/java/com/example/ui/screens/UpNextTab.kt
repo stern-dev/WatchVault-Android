@@ -62,9 +62,13 @@ fun UpNextTab(
     items: List<MediaItem>,
     selectedCategory: MediaCategory?,
     availableTags: List<String>,
+    selectedPlaylist: String? = null,
+    availablePlaylists: List<String> = emptyList(),
     selectedItemIds: Set<String>,
     onToggleSelection: (String) -> Unit,
     onSelectCategory: (MediaCategory?) -> Unit,
+    onSelectPlaylist: (String?) -> Unit = {},
+    onManagePlaylists: (() -> Unit)? = null,
     onStartWatching: (MediaItem) -> Unit,
     onTogglePin: (MediaItem) -> Unit,
     onCardClick: (MediaItem) -> Unit,
@@ -82,15 +86,26 @@ fun UpNextTab(
     val allTags = remember(availableTags, items) {
         (availableTags + items.mapNotNull { it.sourceTag.takeIf { t -> t.isNotBlank() } }).distinct()
     }
+    val allPlaylists = remember(availablePlaylists, items) {
+        val merged = mutableListOf<String>()
+        (availablePlaylists + items.flatMap { it.playlists }).forEach { name ->
+            val clean = name.trim()
+            if (clean.isNotEmpty() && merged.none { it.equals(clean, ignoreCase = true) }) {
+                merged.add(clean)
+            }
+        }
+        merged
+    }
 
-    val filtered = remember(items, selectedCategory, selectedSourceTag, searchQuery, sortOption) {
+    val filtered = remember(items, selectedCategory, selectedSourceTag, selectedPlaylist, searchQuery, sortOption) {
         filterAndSortMediaItems(
             items = items,
             bucket = MediaBucket.UP_NEXT,
             selectedCategory = selectedCategory,
             selectedSourceTag = selectedSourceTag,
             searchQuery = searchQuery,
-            sortOption = sortOption
+            sortOption = sortOption,
+            selectedPlaylist = selectedPlaylist
         )
     }
 
@@ -98,7 +113,10 @@ fun UpNextTab(
         spotlightPickId?.let { id -> filtered.firstOrNull { it.id == id } }
     }
 
-    val hasActiveFilters = selectedCategory != null || selectedSourceTag != null || searchQuery.isNotBlank()
+    val hasActiveFilters = selectedCategory != null ||
+        selectedSourceTag != null ||
+        selectedPlaylist != null ||
+        searchQuery.isNotBlank()
 
     Column(modifier = Modifier.fillMaxSize()) {
         VaultFilterSortBar(
@@ -106,10 +124,14 @@ fun UpNextTab(
             selectedCategory = selectedCategory,
             selectedSourceTag = selectedSourceTag,
             availableTags = allTags,
+            selectedPlaylist = selectedPlaylist,
+            availablePlaylists = allPlaylists,
             searchQuery = searchQuery,
             sortOption = sortOption,
             onSelectCategory = onSelectCategory,
             onSelectSourceTag = { selectedSourceTag = it },
+            onSelectPlaylist = onSelectPlaylist,
+            onManagePlaylists = onManagePlaylists,
             onSearchQueryChange = { searchQuery = it },
             onSelectSortOption = { sortOption = it }
         )
@@ -279,6 +301,7 @@ fun UpNextTab(
                         ResetFiltersPrompt(
                             onResetFilters = {
                                 onSelectCategory(null)
+                                onSelectPlaylist(null)
                                 selectedSourceTag = null
                                 searchQuery = ""
                             }

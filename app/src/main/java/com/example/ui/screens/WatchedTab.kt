@@ -29,9 +29,13 @@ fun WatchedTab(
     items: List<MediaItem>,
     selectedCategory: MediaCategory?,
     availableTags: List<String>,
+    selectedPlaylist: String? = null,
+    availablePlaylists: List<String> = emptyList(),
     selectedItemIds: Set<String>,
     onToggleSelection: (String) -> Unit,
     onSelectCategory: (MediaCategory?) -> Unit,
+    onSelectPlaylist: (String?) -> Unit = {},
+    onManagePlaylists: (() -> Unit)? = null,
     onRewatchClick: (MediaItem) -> Unit,
     onCardClick: (MediaItem) -> Unit,
     onEditDialogClick: (MediaItem) -> Unit,
@@ -47,19 +51,33 @@ fun WatchedTab(
     val allTags = remember(availableTags, items) {
         (availableTags + items.mapNotNull { it.sourceTag.takeIf { t -> t.isNotBlank() } }).distinct()
     }
+    val allPlaylists = remember(availablePlaylists, items) {
+        val merged = mutableListOf<String>()
+        (availablePlaylists + items.flatMap { it.playlists }).forEach { name ->
+            val clean = name.trim()
+            if (clean.isNotEmpty() && merged.none { it.equals(clean, ignoreCase = true) }) {
+                merged.add(clean)
+            }
+        }
+        merged
+    }
 
-    val filtered = remember(items, selectedCategory, selectedSourceTag, localFilter, sortOption) {
+    val filtered = remember(items, selectedCategory, selectedSourceTag, selectedPlaylist, localFilter, sortOption) {
         filterAndSortMediaItems(
             items = items,
             bucket = MediaBucket.WATCHED,
             selectedCategory = selectedCategory,
             selectedSourceTag = selectedSourceTag,
             searchQuery = localFilter,
-            sortOption = sortOption
+            sortOption = sortOption,
+            selectedPlaylist = selectedPlaylist
         )
     }
 
-    val hasActiveFilters = selectedCategory != null || selectedSourceTag != null || localFilter.isNotBlank()
+    val hasActiveFilters = selectedCategory != null ||
+        selectedSourceTag != null ||
+        selectedPlaylist != null ||
+        localFilter.isNotBlank()
 
     Column(modifier = Modifier.fillMaxSize()) {
         VaultFilterSortBar(
@@ -67,11 +85,15 @@ fun WatchedTab(
             selectedCategory = selectedCategory,
             selectedSourceTag = selectedSourceTag,
             availableTags = allTags,
+            selectedPlaylist = selectedPlaylist,
+            availablePlaylists = allPlaylists,
             searchQuery = localFilter,
             sortOption = sortOption,
             defaultSearchExpanded = true,
             onSelectCategory = onSelectCategory,
             onSelectSourceTag = { selectedSourceTag = it },
+            onSelectPlaylist = onSelectPlaylist,
+            onManagePlaylists = onManagePlaylists,
             onSearchQueryChange = { localFilter = it },
             onSelectSortOption = { sortOption = it }
         )
@@ -92,6 +114,7 @@ fun WatchedTab(
                         ResetFiltersPrompt(
                             onResetFilters = {
                                 onSelectCategory(null)
+                                onSelectPlaylist(null)
                                 selectedSourceTag = null
                                 localFilter = ""
                             }

@@ -28,12 +28,15 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Recommend
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -333,10 +336,17 @@ fun SeasonEpisodeGuideSection(
     isLoadingSeason: Boolean,
     seasonError: String?,
     onSelectSeason: (Int) -> Unit,
-    onJumpToEpisode: (season: Int, episode: Int) -> Unit
+    onJumpToEpisode: (season: Int, episode: Int) -> Unit,
+    onToggleEpisodeWatched: (season: Int, episode: Int) -> Unit = { _, _ -> },
+    onSetSeasonWatched: (season: Int, episodeCount: Int, markWatched: Boolean) -> Unit = { _, _, _ -> }
 ) {
     if (seasonNumbers.isEmpty()) return
     var showAllEpisodes by remember(item.id, selectedSeason) { mutableStateOf(false) }
+
+    val seasonWatchedCount = remember(item, selectedSeason, episodes) {
+        episodes.count { ep -> item.isEpisodeWatched(ep.seasonNumber, ep.episodeNumber) }
+    }
+    val allInSeasonWatched = episodes.isNotEmpty() && seasonWatchedCount == episodes.size
 
     Column(
         modifier = Modifier
@@ -345,20 +355,37 @@ fun SeasonEpisodeGuideSection(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
-                contentDescription = null,
-                tint = VaultCrimson,
-                modifier = Modifier.size(20.dp)
-            )
-            Text(
-                text = "Season Episode Guide",
-                style = MaterialTheme.typography.titleMedium,
-                color = VaultTextPrimary
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
+                    contentDescription = null,
+                    tint = VaultCrimson,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = "Season Episode Guide",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = VaultTextPrimary
+                )
+            }
+            if (episodes.isNotEmpty()) {
+                PillBadge(
+                    text = "$seasonWatchedCount/${episodes.size} watched",
+                    containerColor = if (allInSeasonWatched) {
+                        VaultEmerald.copy(alpha = 0.2f)
+                    } else {
+                        VaultSurfaceElevated
+                    },
+                    contentColor = if (allInSeasonWatched) VaultEmerald else VaultTextSecondary
+                )
+            }
         }
 
         LazyRow(
@@ -388,6 +415,42 @@ fun SeasonEpisodeGuideSection(
                         selectedBorderColor = VaultIndigoSoft
                     )
                 )
+            }
+        }
+
+        if (episodes.isNotEmpty() && selectedSeason > 0 && item.bucketEnum() != MediaBucket.WATCHED) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        onSetSeasonWatched(selectedSeason, episodes.size, !allInSeasonWatched)
+                    },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("toggle_season_watched_button_$selectedSeason"),
+                    shape = RoundedCornerShape(10.dp),
+                    border = glassSpecularBorder(
+                        accentGlow = if (allInSeasonWatched) VaultCrimson else VaultEmerald
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DoneAll,
+                        contentDescription = null,
+                        tint = if (allInSeasonWatched) VaultCrimson else VaultEmerald,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (allInSeasonWatched) {
+                            "Clear Season $selectedSeason"
+                        } else {
+                            "Mark Season $selectedSeason Watched"
+                        },
+                        color = VaultTextPrimary
+                    )
+                }
             }
         }
 
@@ -457,6 +520,9 @@ fun SeasonEpisodeGuideSection(
                     EpisodeGuideRow(
                         item = item,
                         episode = ep,
+                        onToggleWatched = {
+                            onToggleEpisodeWatched(ep.seasonNumber, ep.episodeNumber)
+                        },
                         onJumpHere = { onJumpToEpisode(ep.seasonNumber, ep.episodeNumber) }
                     )
                 }
@@ -482,16 +548,12 @@ fun SeasonEpisodeGuideSection(
 private fun EpisodeGuideRow(
     item: MediaItem,
     episode: TmdbSeasonEpisode,
+    onToggleWatched: () -> Unit,
     onJumpHere: () -> Unit
 ) {
     var expanded by remember(episode.id) { mutableStateOf(false) }
     val bucket = item.bucketEnum()
-    val isWatched = when (bucket) {
-        MediaBucket.WATCHED -> true
-        MediaBucket.WATCHING -> episode.seasonNumber < item.currentSeason ||
-            (episode.seasonNumber == item.currentSeason && episode.episodeNumber <= item.currentEpisode)
-        else -> false
-    }
+    val isWatched = item.isEpisodeWatched(episode.seasonNumber, episode.episodeNumber)
     val isCurrent = bucket == MediaBucket.WATCHING &&
         episode.seasonNumber == item.currentSeason &&
         episode.episodeNumber == item.currentEpisode
@@ -502,31 +564,52 @@ private fun EpisodeGuideRow(
             .fillMaxWidth()
             .testTag("episode_row_${episode.seasonNumber}_${episode.episodeNumber}"),
         shape = RoundedCornerShape(12.dp),
-        elevated = isCurrent,
-        tintColor = if (isCurrent) VaultCrimson else null,
-        borderOverride = if (isCurrent) {
-            glassSpecularBorder(width = 1.5.dp, accentGlow = VaultCrimson)
-        } else null
+        elevated = isCurrent || isWatched,
+        tintColor = when {
+            isCurrent -> VaultCrimson
+            isWatched -> VaultEmerald
+            else -> null
+        },
+        borderOverride = when {
+            isCurrent -> glassSpecularBorder(width = 1.5.dp, accentGlow = VaultCrimson)
+            isWatched -> glassSpecularBorder(width = 1.dp, accentGlow = VaultEmerald.copy(alpha = 0.55f))
+            else -> null
+        }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Checkbox(
+                    checked = isWatched,
+                    onCheckedChange = { onToggleWatched() },
+                    enabled = bucket != MediaBucket.WATCHED,
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = VaultEmerald,
+                        uncheckedColor = VaultTextMuted,
+                        checkmarkColor = VaultTextPrimary,
+                        disabledCheckedColor = VaultEmerald.copy(alpha = 0.7f)
+                    ),
+                    modifier = Modifier.testTag(
+                        "episode_checkbox_${episode.seasonNumber}_${episode.episodeNumber}"
+                    )
+                )
+
                 if (!episode.stillUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = episode.stillUrl,
                         contentDescription = "${episode.title} preview",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .width(88.dp)
-                            .height(52.dp)
+                            .width(76.dp)
+                            .height(46.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(VaultSurfaceElevated)
                     )
@@ -542,7 +625,11 @@ private fun EpisodeGuideRow(
                         Text(
                             text = "S$sStr E$eStr",
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (isCurrent) VaultAmber else VaultIndigoSoft,
+                            color = when {
+                                isCurrent -> VaultAmber
+                                isWatched -> VaultEmerald
+                                else -> VaultIndigoSoft
+                            },
                             fontWeight = FontWeight.Bold
                         )
                         if (isWatched) {
@@ -594,7 +681,8 @@ private fun EpisodeGuideRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = VaultTextSecondary,
                     maxLines = if (expanded) 12 else 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 6.dp)
                 )
             }
         }
