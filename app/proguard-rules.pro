@@ -17,10 +17,13 @@
     <fields>;
 }
 
-# Moshi @JsonClass DTOs and Retrofit service interface
+# Moshi @JsonClass DTOs and Retrofit service interfaces
 -keep @com.squareup.moshi.JsonClass class com.example.data.tmdb.** { *; }
+-keep @com.squareup.moshi.JsonClass class com.example.data.backup.** { *; }
 -keep interface com.example.data.tmdb.TmdbApi { *; }
 -keepclassmembers interface com.example.data.tmdb.TmdbApi { *; }
+-keep interface com.example.data.backup.DriveApi { *; }
+-keepclassmembers interface com.example.data.backup.DriveApi { *; }
 
 # Strip debug/verbose logs in release builds
 -assumenosideeffects class android.util.Log {

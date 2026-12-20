@@ -135,6 +135,7 @@ fun HomeShell(
     val isCheckingReleases by viewModel.isCheckingReleases.collectAsStateWithLifecycle()
     val isTestingAirDateReminder by viewModel.isTestingAirDateReminder.collectAsStateWithLifecycle()
     val airDateTestStatus by viewModel.airDateTestStatus.collectAsStateWithLifecycle()
+    val cloudBackupState by viewModel.cloudBackupState.collectAsStateWithLifecycle()
     val richDetailState by viewModel.richDetailState.collectAsStateWithLifecycle()
     val aiPicksState by viewModel.aiPicksState.collectAsStateWithLifecycle()
     val selectedItemIds by viewModel.selectedItemIds.collectAsStateWithLifecycle()
@@ -995,8 +996,22 @@ fun HomeShell(
                 isSettingsOpen = false
                 onLockNow()
             },
-            onExportJson = viewModel::exportBackupJson,
-            onImportJson = viewModel::importBackupJson,
+            onExportWithOptions = viewModel::exportBackupWithOptions,
+            cloudBackupState = cloudBackupState,
+            onConnectGoogleDrive = viewModel::connectGoogleDrive,
+            onRefreshDriveSnapshots = { viewModel.refreshDriveSnapshots(promptConsentIfNeeded = true) },
+            onDisconnectGoogleDrive = viewModel::disconnectGoogleDrive,
+            onDriveConsentResult = viewModel::onDriveConsentIntentResult,
+            onConsumeDriveConsentPrompt = viewModel::consumePendingConsentPrompt,
+            onConsumePendingSaveArtifact = viewModel::consumePendingSaveArtifact,
+            onConsumePendingShareArtifact = viewModel::consumePendingShareArtifact,
+            onRestoreDriveSnapshot = viewModel::restoreFromDriveSnapshot,
+            onDeleteDriveSnapshot = viewModel::deleteDriveSnapshot,
+            onUnlockEncryptedBackup = viewModel::unlockEncryptedBackup,
+            onDismissEncryptedPrompt = viewModel::dismissEncryptedPrompt,
+            onCommitRestore = viewModel::commitRestore,
+            onDismissRestorePreview = viewModel::dismissRestorePreview,
+            onImportJson = { raw -> viewModel.beginImportFromJson(raw, sourceLabel = "Imported JSON File") },
             onSignOut = {
                 isSettingsOpen = false
                 onSignOut()

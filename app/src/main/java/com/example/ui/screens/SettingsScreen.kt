@@ -3,9 +3,11 @@ package com.example.ui.screens
 import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -35,7 +37,6 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -43,8 +44,6 @@ import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -53,7 +52,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
@@ -73,6 +71,7 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TimePickerDefaults
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -91,15 +90,24 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.backup.BackupService
+import com.example.data.backup.DriveSnapshotSummary
+import com.example.data.firestore.MediaRepository.BackupRestoreMode
 import com.example.data.tmdb.TmdbDiscoveryCatalog
 import com.example.notifications.ReleaseNotificationHelper
-import com.example.widget.WatchVaultWidgetReceiver
+import com.example.ui.BackupExportDestination
+import com.example.ui.CloudBackupUiState
 import com.example.ui.components.AmbientGlassBackdrop
+import com.example.ui.components.CloudBackupVaultCard
+import com.example.ui.components.DeleteSnapshotConfirmDialog
 import com.example.ui.components.FrostedHairlineDivider
 import com.example.ui.components.GlassSurface
+import com.example.ui.components.PassphraseDecryptDialog
+import com.example.ui.components.RestoreDiffPreviewDialog
+import com.example.ui.components.SecureBackupExportDialog
 import com.example.ui.components.frostedBarBrush
 import com.example.ui.components.frostedDialogContainerColor
 import com.example.ui.components.glassSpecularBorder
+import com.example.widget.WatchVaultWidgetReceiver
 import com.example.ui.theme.VaultBorder
 import com.example.ui.theme.VaultCrimson
 import com.example.ui.theme.VaultIndigo
@@ -144,7 +152,21 @@ fun SettingsScreen(
     onToggleBiometric: (Boolean) -> Unit,
     onUpdatePin: (String) -> Unit,
     onLockNow: () -> Unit,
-    onExportJson: () -> String,
+    onExportWithOptions: (BackupExportDestination, Boolean, String?) -> Unit = { _, _, _ -> },
+    cloudBackupState: CloudBackupUiState = CloudBackupUiState(),
+    onConnectGoogleDrive: () -> Unit = {},
+    onRefreshDriveSnapshots: () -> Unit = {},
+    onDisconnectGoogleDrive: () -> Unit = {},
+    onDriveConsentResult: (Int, Intent?) -> Unit = { _, _ -> },
+    onConsumeDriveConsentPrompt: () -> Unit = {},
+    onConsumePendingSaveArtifact: () -> Unit = {},
+    onConsumePendingShareArtifact: () -> Unit = {},
+    onRestoreDriveSnapshot: (DriveSnapshotSummary) -> Unit = {},
+    onDeleteDriveSnapshot: (DriveSnapshotSummary) -> Unit = {},
+    onUnlockEncryptedBackup: (String) -> Unit = {},
+    onDismissEncryptedPrompt: () -> Unit = {},
+    onCommitRestore: (BackupRestoreMode) -> Unit = {},
+    onDismissRestorePreview: () -> Unit = {},
     onImportJson: (String) -> Unit,
     onSignOut: () -> Unit,
     onBack: () -> Unit
@@ -160,6 +182,15 @@ fun SettingsScreen(
     var showReminderTimeDialog by remember { mutableStateOf(false) }
     var pendingAirDateTest by remember { mutableStateOf(false) }
     var newTagInput by remember { mutableStateOf("") }
+    var activeExportDestination by remember { mutableStateOf<BackupExportDestination?>(null) }
+    var stagedJsonToSave by remember { mutableStateOf<String?>(null) }
+    var snapshotToDelete by remember { mutableStateOf<DriveSnapshotSummary?>(null) }
+
+    val driveConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        onDriveConsentResult(result.resultCode, result.data)
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -185,13 +216,14 @@ fun SettingsScreen(
     val saveFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
-        if (uri != null) {
+        val payload = stagedJsonToSave
+        stagedJsonToSave = null
+        if (uri != null && payload != null) {
             try {
-                val json = onExportJson()
                 context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(json.toByteArray(Charsets.UTF_8))
+                    out.write(payload.toByteArray(Charsets.UTF_8))
                 }
-                scope.launch { snackbarHostState.showSnackbar("Backup saved successfully") }
+                scope.launch { snackbarHostState.showSnackbar("Secure backup file saved") }
             } catch (e: Exception) {
                 scope.launch {
                     snackbarHostState.showSnackbar(e.localizedMessage ?: "Failed to save backup")
@@ -216,6 +248,41 @@ fun SettingsScreen(
                     snackbarHostState.showSnackbar(e.localizedMessage ?: "Failed to read backup file")
                 }
             }
+        }
+    }
+
+    LaunchedEffect(cloudBackupState.pendingConsentIntentSender) {
+        val sender = cloudBackupState.pendingConsentIntentSender
+        if (sender != null) {
+            onConsumeDriveConsentPrompt()
+            driveConsentLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        }
+    }
+
+    LaunchedEffect(cloudBackupState.pendingSaveArtifact) {
+        val artifact = cloudBackupState.pendingSaveArtifact
+        if (artifact != null) {
+            stagedJsonToSave = artifact.jsonText
+            onConsumePendingSaveArtifact()
+            val fileName = if (artifact.encrypted) {
+                "watchvault_encrypted_backup.json"
+            } else {
+                "watchvault_backup.json"
+            }
+            saveFileLauncher.launch(fileName)
+        }
+    }
+
+    LaunchedEffect(cloudBackupState.pendingShareArtifact) {
+        val artifact = cloudBackupState.pendingShareArtifact
+        if (artifact != null) {
+            onConsumePendingShareArtifact()
+            val intent = BackupService.writeTempBackupAndShareIntent(
+                context = context,
+                jsonContent = artifact.jsonText,
+                encrypted = artifact.encrypted
+            )
+            context.startActivity(intent)
         }
     }
 
@@ -702,78 +769,20 @@ fun SettingsScreen(
                 }
             }
 
-            // Backup & Restore
-            SettingsSectionCard(title = "Backup & Restore ($itemCount items)") {
-                Text(
-                    text = "Export your entire WatchVault collection as a portable JSON file, or import a backup without duplicating existing TMDB titles.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = VaultTextSecondary
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            val json = onExportJson()
-                            val intent = BackupService.writeTempBackupAndShareIntent(context, json)
-                            context.startActivity(intent)
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("share_backup_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = VaultIndigo,
-                            contentColor = VaultTextPrimary
-                        )
-                    ) {
-                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Share JSON")
-                    }
-
-                    OutlinedButton(
-                        onClick = { saveFileLauncher.launch("watchvault_backup.json") },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("save_backup_button"),
-                        border = BorderStroke(1.dp, VaultBorder),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.Download,
-                            contentDescription = null,
-                            tint = VaultTextPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Save File", color = VaultTextPrimary)
-                    }
+            // Cloud Backup & Secure JSON
+            CloudBackupVaultCard(
+                itemCount = itemCount,
+                cloudState = cloudBackupState,
+                onConnectDrive = onConnectGoogleDrive,
+                onRefreshSnapshots = onRefreshDriveSnapshots,
+                onDisconnectDrive = onDisconnectGoogleDrive,
+                onOpenExportOptions = { destination -> activeExportDestination = destination },
+                onRestoreSnapshot = onRestoreDriveSnapshot,
+                onRequestDeleteSnapshot = { snap -> snapshotToDelete = snap },
+                onImportLocalFile = {
+                    importFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                 }
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = { importFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("import_backup_button"),
-                    border = BorderStroke(1.dp, VaultBorder),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(
-                        Icons.Filled.UploadFile,
-                        contentDescription = null,
-                        tint = VaultTextPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Import Backup (.json)", color = VaultTextPrimary)
-                }
-            }
+            )
 
             // Account
             SettingsSectionCard(title = "Cloud Sync Account") {
@@ -886,6 +895,48 @@ fun SettingsScreen(
                 TextButton(onClick = { showReminderTimeDialog = false }) {
                     Text("Cancel", color = VaultTextSecondary)
                 }
+            }
+        )
+    }
+
+    val pendingExportDest = activeExportDestination
+    if (pendingExportDest != null) {
+        SecureBackupExportDialog(
+            destination = pendingExportDest,
+            onDismiss = { activeExportDestination = null },
+            onConfirmExport = { includePlaylistsAndTags, passphrase ->
+                activeExportDestination = null
+                onExportWithOptions(pendingExportDest, includePlaylistsAndTags, passphrase)
+            }
+        )
+    }
+
+    val pendingEncrypted = cloudBackupState.pendingEncryptedImport
+    if (pendingEncrypted != null) {
+        PassphraseDecryptDialog(
+            pending = pendingEncrypted,
+            onDismiss = onDismissEncryptedPrompt,
+            onDecrypt = onUnlockEncryptedBackup
+        )
+    }
+
+    val pendingPreview = cloudBackupState.pendingRestorePreview
+    if (pendingPreview != null) {
+        RestoreDiffPreviewDialog(
+            preview = pendingPreview,
+            onDismiss = onDismissRestorePreview,
+            onConfirmRestore = onCommitRestore
+        )
+    }
+
+    val deleteTarget = snapshotToDelete
+    if (deleteTarget != null) {
+        DeleteSnapshotConfirmDialog(
+            snapshot = deleteTarget,
+            onDismiss = { snapshotToDelete = null },
+            onConfirm = {
+                snapshotToDelete = null
+                onDeleteDriveSnapshot(deleteTarget)
             }
         )
     }

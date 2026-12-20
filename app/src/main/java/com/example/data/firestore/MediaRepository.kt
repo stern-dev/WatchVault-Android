@@ -2,6 +2,7 @@ package com.example.data.firestore
 
 import android.content.Context
 import com.example.R
+import com.example.data.backup.WatchVaultBackupBundle
 import com.example.model.MediaBucket
 import com.example.model.MediaItem
 import com.example.model.SeasonInfo
@@ -1070,6 +1071,164 @@ class MediaRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "users/$userId/media_items")
+            Result.failure(e)
+        }
+    }
+
+    enum class BackupRestoreMode {
+        MERGE_NEW_ONLY,
+        REPLACE_LIBRARY
+    }
+
+    data class RestoreCommitSummary(
+        val writtenItems: Int,
+        val removedItems: Int,
+        val skippedExisting: Int,
+        val restoredPlaylistsCount: Int,
+        val restoredTagsCount: Int
+    )
+
+    suspend fun restoreBackupBundle(
+        userId: String,
+        bundle: WatchVaultBackupBundle,
+        mode: BackupRestoreMode,
+        existingItems: List<MediaItem>,
+        existingPrefs: SyncedPreferences
+    ): Result<RestoreCommitSummary> {
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Signed-in user changed; refusing cross-user write." }
+
+            val distinctIncoming = bundle.items
+                .filter { it.tmdbId > 0L && it.title.isNotBlank() }
+                .distinctBy { docIdFor(it.mediaType, it.tmdbId) }
+
+            val col = itemsCollection(uid)
+
+            if (mode == BackupRestoreMode.REPLACE_LIBRARY) {
+                val existingDocIds = existingItems.map { item ->
+                    item.id.ifBlank { docIdFor(item.mediaType, item.tmdbId) }
+                }.distinct()
+
+                var removedCount = 0
+                existingDocIds.chunked(350).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { docId ->
+                        batch.delete(col.document(docId))
+                    }
+                    batch.commit().await()
+                    removedCount += chunk.size
+                }
+
+                var maxOrder = 0
+                val docsToWrite = distinctIncoming.map { raw ->
+                    val docId = docIdFor(raw.mediaType, raw.tmdbId)
+                    val order = if (raw.bucket == MediaBucket.WATCHED.value) {
+                        val candidate = raw.watchedOrder ?: (++maxOrder)
+                        if (candidate > maxOrder) maxOrder = candidate
+                        candidate
+                    } else {
+                        null
+                    }
+                    val clean = raw.copy(id = docId, userId = uid, watchedOrder = order)
+                    docId to clean.toCreateMap(uid)
+                }
+
+                docsToWrite.chunked(350).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { (docId, map) ->
+                        batch.set(col.document(docId), map)
+                    }
+                    batch.commit().await()
+                }
+
+                val targetTags = bundle.sourceTags.ifEmpty { existingPrefs.sourceTags }.take(50)
+                val targetPlaylists = bundle.customPlaylists.ifEmpty { existingPrefs.customPlaylists }.take(30)
+                saveSyncedPreferences(
+                    userId = uid,
+                    sourceTags = targetTags,
+                    customPlaylists = targetPlaylists,
+                    includeSpecials = existingPrefs.includeSpecials,
+                    autoCheckReleases = existingPrefs.autoCheckReleases
+                ).getOrThrow()
+
+                return Result.success(
+                    RestoreCommitSummary(
+                        writtenItems = docsToWrite.size,
+                        removedItems = removedCount,
+                        skippedExisting = 0,
+                        restoredPlaylistsCount = targetPlaylists.size,
+                        restoredTagsCount = targetTags.size
+                    )
+                )
+            } else {
+                val existingDocKeys = existingItems.map { docIdFor(it.mediaType, it.tmdbId) }.toMutableSet()
+                var maxOrder = existingItems.mapNotNull { it.watchedOrder }.maxOrNull() ?: 0
+                var skipped = 0
+
+                val docsToAdd = mutableListOf<Pair<String, Map<String, Any>>>()
+                for (raw in distinctIncoming) {
+                    val docId = docIdFor(raw.mediaType, raw.tmdbId)
+                    if (existingDocKeys.contains(docId)) {
+                        skipped++
+                        continue
+                    }
+                    val order = if (raw.bucket == MediaBucket.WATCHED.value) {
+                        raw.watchedOrder ?: (++maxOrder)
+                    } else {
+                        null
+                    }
+                    val clean = raw.copy(id = docId, userId = uid, watchedOrder = order)
+                    docsToAdd.add(docId to clean.toCreateMap(uid))
+                    existingDocKeys.add(docId)
+                }
+
+                docsToAdd.chunked(350).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { (docId, map) ->
+                        batch.set(col.document(docId), map)
+                    }
+                    batch.commit().await()
+                }
+
+                val mergedTags = (existingPrefs.sourceTags + bundle.sourceTags)
+                    .map { it.trim().take(60) }
+                    .filter { it.isNotEmpty() }
+                    .distinctBy { it.lowercase() }
+                    .take(50)
+                val mergedPlaylists = (existingPrefs.customPlaylists + bundle.customPlaylists)
+                    .map { it.trim().take(50) }
+                    .filter { it.isNotEmpty() }
+                    .distinctBy { it.lowercase() }
+                    .take(30)
+
+                val addedTagsCount = (mergedTags.size - existingPrefs.sourceTags.size).coerceAtLeast(0)
+                val addedPlaylistsCount = (mergedPlaylists.size - existingPrefs.customPlaylists.size).coerceAtLeast(0)
+
+                if (addedTagsCount > 0 || addedPlaylistsCount > 0) {
+                    saveSyncedPreferences(
+                        userId = uid,
+                        sourceTags = mergedTags,
+                        customPlaylists = mergedPlaylists,
+                        includeSpecials = existingPrefs.includeSpecials,
+                        autoCheckReleases = existingPrefs.autoCheckReleases
+                    ).getOrThrow()
+                }
+
+                return Result.success(
+                    RestoreCommitSummary(
+                        writtenItems = docsToAdd.size,
+                        removedItems = 0,
+                        skippedExisting = skipped,
+                        restoredPlaylistsCount = addedPlaylistsCount,
+                        restoredTagsCount = addedTagsCount
+                    )
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/$userId/media_items")
             Result.failure(e)
         }
     }

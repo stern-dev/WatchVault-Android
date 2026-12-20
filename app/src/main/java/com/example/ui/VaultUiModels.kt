@@ -1,6 +1,11 @@
 package com.example.ui
 
+import android.content.IntentSender
 import com.example.data.ai.AiPickMood
+import com.example.data.backup.BackupExportArtifact
+import com.example.data.backup.BackupRestoreDiff
+import com.example.data.backup.DriveSnapshotSummary
+import com.example.data.backup.EncryptedEnvelopeMeta
 import com.example.data.tmdb.TmdbBrowseGenre
 import com.example.data.tmdb.TmdbBrowseMediaFilter
 import com.example.data.tmdb.TmdbResolvedDetails
@@ -64,4 +69,41 @@ data class AiPicksUiState(
     val picks: List<HydratedAiPick> = emptyList(),
     val error: String? = null,
     val addingTmdbId: Long? = null
+)
+
+enum class BackupExportDestination {
+    DRIVE,
+    SAVE_FILE,
+    SHARE
+}
+
+data class PendingEncryptedImport(
+    val rawJson: String,
+    val sourceLabel: String,
+    val meta: EncryptedEnvelopeMeta,
+    val passphraseError: String? = null,
+    val isDecrypting: Boolean = false
+)
+
+data class PendingRestorePreview(
+    val sourceLabel: String,
+    val diff: BackupRestoreDiff,
+    val isCommitting: Boolean = false
+)
+
+data class CloudBackupUiState(
+    val isDriveConnected: Boolean = false,
+    val lastCloudBackupMillis: Long? = null,
+    val isSyncingDrive: Boolean = false,
+    val isUploadingToDrive: Boolean = false,
+    val isExportingFile: Boolean = false,
+    val downloadingSnapshotId: String? = null,
+    val deletingSnapshotId: String? = null,
+    val snapshots: List<DriveSnapshotSummary> = emptyList(),
+    val driveError: String? = null,
+    val pendingConsentIntentSender: IntentSender? = null,
+    val pendingSaveArtifact: BackupExportArtifact? = null,
+    val pendingShareArtifact: BackupExportArtifact? = null,
+    val pendingEncryptedImport: PendingEncryptedImport? = null,
+    val pendingRestorePreview: PendingRestorePreview? = null
 )

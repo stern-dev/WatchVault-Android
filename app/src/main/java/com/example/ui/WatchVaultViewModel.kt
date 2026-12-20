@@ -1,5 +1,7 @@
 package com.example.ui
 
+import android.app.Activity
+import android.content.Intent
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -7,7 +9,16 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.example.data.ai.AiPickMood
 import com.example.data.ai.AiRecommendationService
+import com.example.data.backup.BackupIntegrityException
+import com.example.data.backup.BackupParseOutcome
 import com.example.data.backup.BackupService
+import com.example.data.backup.DriveAuthManager
+import com.example.data.backup.DriveAuthOutcome
+import com.example.data.backup.DriveBackupService
+import com.example.data.backup.DriveSnapshotSummary
+import com.example.data.backup.DriveUnauthorizedException
+import com.example.data.backup.InvalidPassphraseException
+import com.example.data.backup.WatchVaultBackupBundle
 import com.example.data.firestore.EpisodeAdvanceResult
 import com.example.data.firestore.MediaRepository
 import com.example.data.preferences.UserPreferencesRepository
@@ -55,7 +66,8 @@ class WatchVaultViewModel(
     private val tmdbService: TmdbService,
     private val preferencesRepository: UserPreferencesRepository,
     private val currentUserId: String,
-    private val aiRecommendationService: AiRecommendationService = AiRecommendationService()
+    private val aiRecommendationService: AiRecommendationService = AiRecommendationService(),
+    private val driveBackupService: DriveBackupService = DriveBackupService()
 ) : ViewModel() {
 
     val vaultState: StateFlow<VaultUiState> = mediaRepository.observeMediaItems(currentUserId)
@@ -201,14 +213,41 @@ class WatchVaultViewModel(
     private val _airDateTestStatus = MutableStateFlow<String?>(null)
     val airDateTestStatus: StateFlow<String?> = _airDateTestStatus.asStateFlow()
 
+    private val _cloudBackupState = MutableStateFlow(CloudBackupUiState())
+    val cloudBackupState: StateFlow<CloudBackupUiState> = _cloudBackupState.asStateFlow()
+
     private val _events = MutableSharedFlow<VaultEvent>()
     val events = _events.asSharedFlow()
 
     private var searchDebounceJob: Job? = null
     private var autoCheckTriggeredThisSession = false
     private var workScheduledThisSession = false
+    private var cachedDriveToken: String? = null
+    private var pendingDriveAction: PendingDriveAction? = null
+
+    private sealed interface PendingDriveAction {
+        data object ConnectAndList : PendingDriveAction
+        data class UploadBackup(val includePlaylistsAndTags: Boolean, val passphrase: String?) : PendingDriveAction
+        data class DownloadAndRestore(val snapshot: DriveSnapshotSummary) : PendingDriveAction
+        data class DeleteSnapshot(val snapshot: DriveSnapshotSummary) : PendingDriveAction
+    }
 
     init {
+        viewModelScope.launch {
+            combine(
+                preferencesRepository.driveBackupConnected,
+                preferencesRepository.lastCloudBackupMillis
+            ) { connected, lastMillis -> connected to lastMillis }
+                .collect { (connected, lastMillis) ->
+                    _cloudBackupState.value = _cloudBackupState.value.copy(
+                        isDriveConnected = connected,
+                        lastCloudBackupMillis = lastMillis
+                    )
+                    if (connected && _cloudBackupState.value.snapshots.isEmpty() && !_cloudBackupState.value.isSyncingDrive) {
+                        refreshDriveSnapshots(promptConsentIfNeeded = false)
+                    }
+                }
+        }
         viewModelScope.launch {
             combine(vaultState, syncedPreferences) { state, prefs -> state to prefs }
                 .collect { (state, prefs) ->
@@ -1439,30 +1478,517 @@ class WatchVaultViewModel(
     fun exportBackupJson(): String = BackupService.serializeToJson(currentItems())
 
     fun importBackupJson(jsonText: String) {
+        beginImportFromJson(jsonText = jsonText, sourceLabel = "Imported JSON Backup")
+    }
+
+    fun connectGoogleDrive() {
+        refreshDriveSnapshots(promptConsentIfNeeded = true)
+    }
+
+    fun refreshDriveSnapshots(promptConsentIfNeeded: Boolean = true) {
+        viewModelScope.launch {
+            _cloudBackupState.value = _cloudBackupState.value.copy(
+                isSyncingDrive = true,
+                driveError = null
+            )
+            val token = obtainDriveToken(
+                promptConsentIfNeeded = promptConsentIfNeeded,
+                actionOnConsent = PendingDriveAction.ConnectAndList
+            )
+            if (token == null) {
+                _cloudBackupState.value = _cloudBackupState.value.copy(isSyncingDrive = false)
+                return@launch
+            }
+            fetchDriveSnapshotsWithRetry(token, promptConsentIfNeeded)
+        }
+    }
+
+    private suspend fun fetchDriveSnapshotsWithRetry(
+        initialToken: String,
+        promptConsentIfNeeded: Boolean
+    ) {
+        val result = driveBackupService.listSnapshots(initialToken)
+        result.onSuccess { list ->
+            preferencesRepository.setDriveBackupConnected(true)
+            _cloudBackupState.value = _cloudBackupState.value.copy(
+                isDriveConnected = true,
+                isSyncingDrive = false,
+                snapshots = list,
+                driveError = null
+            )
+        }.onFailure { err ->
+            if (err is DriveUnauthorizedException) {
+                DriveAuthManager.clearCachedToken(preferencesRepository.appContext, initialToken)
+                cachedDriveToken = null
+                if (promptConsentIfNeeded) {
+                    val refreshed = obtainDriveToken(
+                        promptConsentIfNeeded = true,
+                        actionOnConsent = PendingDriveAction.ConnectAndList
+                    )
+                    if (refreshed != null) {
+                        driveBackupService.listSnapshots(refreshed)
+                            .onSuccess { list ->
+                                preferencesRepository.setDriveBackupConnected(true)
+                                _cloudBackupState.value = _cloudBackupState.value.copy(
+                                    isDriveConnected = true,
+                                    isSyncingDrive = false,
+                                    snapshots = list,
+                                    driveError = null
+                                )
+                                return
+                            }
+                    }
+                } else {
+                    preferencesRepository.setDriveBackupConnected(false)
+                }
+            }
+            _cloudBackupState.value = _cloudBackupState.value.copy(
+                isSyncingDrive = false,
+                driveError = err.localizedMessage ?: "Could not load Google Drive backups"
+            )
+        }
+    }
+
+    fun disconnectGoogleDrive() {
+        viewModelScope.launch {
+            val token = cachedDriveToken
+            cachedDriveToken = null
+            pendingDriveAction = null
+            DriveAuthManager.clearCachedToken(preferencesRepository.appContext, token)
+            preferencesRepository.setDriveBackupConnected(false)
+            _cloudBackupState.value = _cloudBackupState.value.copy(
+                isDriveConnected = false,
+                snapshots = emptyList(),
+                driveError = null
+            )
+            _events.emit(VaultEvent.Message("Disconnected Google Drive cloud backup"))
+        }
+    }
+
+    fun exportBackupWithOptions(
+        destination: BackupExportDestination,
+        includePlaylistsAndTags: Boolean,
+        passphrase: String?
+    ) {
+        viewModelScope.launch {
+            val items = currentItems()
+            val prefs = syncedPreferences.value
+            val bundle = WatchVaultBackupBundle(
+                items = items,
+                sourceTags = if (includePlaylistsAndTags) {
+                    prefs.sourceTags.ifEmpty { SyncedPreferences.DEFAULT_TAGS }
+                } else emptyList(),
+                customPlaylists = if (includePlaylistsAndTags) {
+                    prefs.customPlaylists
+                } else emptyList(),
+                exportedAtMillis = System.currentTimeMillis()
+            )
+
+            when (destination) {
+                BackupExportDestination.DRIVE -> {
+                    _cloudBackupState.value = _cloudBackupState.value.copy(
+                        isUploadingToDrive = true,
+                        driveError = null
+                    )
+                    val token = obtainDriveToken(
+                        promptConsentIfNeeded = true,
+                        actionOnConsent = PendingDriveAction.UploadBackup(includePlaylistsAndTags, passphrase)
+                    )
+                    if (token == null) {
+                        _cloudBackupState.value = _cloudBackupState.value.copy(isUploadingToDrive = false)
+                        return@launch
+                    }
+                    performDriveUpload(token, bundle, includePlaylistsAndTags, passphrase)
+                }
+                BackupExportDestination.SAVE_FILE, BackupExportDestination.SHARE -> {
+                    _cloudBackupState.value = _cloudBackupState.value.copy(isExportingFile = true)
+                    val artifact = withContext(Dispatchers.Default) {
+                        BackupService.serializeSecureBundle(bundle, passphrase)
+                    }
+                    _cloudBackupState.value = _cloudBackupState.value.copy(
+                        isExportingFile = false,
+                        pendingSaveArtifact = if (destination == BackupExportDestination.SAVE_FILE) artifact else null,
+                        pendingShareArtifact = if (destination == BackupExportDestination.SHARE) artifact else null
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun performDriveUpload(
+        token: String,
+        bundle: WatchVaultBackupBundle,
+        includePlaylistsAndTags: Boolean,
+        passphrase: String?
+    ) {
+        val artifact = withContext(Dispatchers.Default) {
+            BackupService.serializeSecureBundle(bundle, passphrase)
+        }
+        driveBackupService.uploadSnapshot(token, artifact)
+            .onSuccess { summary ->
+                val now = System.currentTimeMillis()
+                preferencesRepository.setDriveBackupConnected(true)
+                preferencesRepository.setLastCloudBackupMillis(now)
+                val updatedList = (listOf(summary) + _cloudBackupState.value.snapshots)
+                    .distinctBy { it.fileId }
+                _cloudBackupState.value = _cloudBackupState.value.copy(
+                    isDriveConnected = true,
+                    lastCloudBackupMillis = now,
+                    isUploadingToDrive = false,
+                    snapshots = updatedList,
+                    driveError = null
+                )
+                val encLabel = if (artifact.encrypted) "encrypted " else ""
+                _events.emit(
+                    VaultEvent.Message("Backed up ${artifact.itemCount} title(s) (${encLabel}SHA-256 verified) to Google Drive")
+                )
+            }
+            .onFailure { err ->
+                if (err is DriveUnauthorizedException) {
+                    DriveAuthManager.clearCachedToken(preferencesRepository.appContext, token)
+                    cachedDriveToken = null
+                    val retryToken = obtainDriveToken(
+                        promptConsentIfNeeded = true,
+                        actionOnConsent = PendingDriveAction.UploadBackup(includePlaylistsAndTags, passphrase)
+                    )
+                    if (retryToken != null) {
+                        performDriveUpload(retryToken, bundle, includePlaylistsAndTags, passphrase)
+                        return
+                    }
+                }
+                _cloudBackupState.value = _cloudBackupState.value.copy(
+                    isUploadingToDrive = false,
+                    driveError = err.localizedMessage ?: "Failed to upload backup to Google Drive"
+                )
+                _events.emit(VaultEvent.Message(err.localizedMessage ?: "Google Drive upload failed"))
+            }
+    }
+
+    fun restoreFromDriveSnapshot(snapshot: DriveSnapshotSummary) {
+        viewModelScope.launch {
+            _cloudBackupState.value = _cloudBackupState.value.copy(
+                downloadingSnapshotId = snapshot.fileId,
+                driveError = null
+            )
+            val token = obtainDriveToken(
+                promptConsentIfNeeded = true,
+                actionOnConsent = PendingDriveAction.DownloadAndRestore(snapshot)
+            )
+            if (token == null) {
+                _cloudBackupState.value = _cloudBackupState.value.copy(downloadingSnapshotId = null)
+                return@launch
+            }
+            driveBackupService.downloadSnapshotJson(token, snapshot.fileId)
+                .onSuccess { rawJson ->
+                    _cloudBackupState.value = _cloudBackupState.value.copy(downloadingSnapshotId = null)
+                    beginImportFromJson(
+                        jsonText = rawJson,
+                        sourceLabel = "Google Drive • ${snapshot.fileName}"
+                    )
+                }
+                .onFailure { err ->
+                    if (err is DriveUnauthorizedException) {
+                        DriveAuthManager.clearCachedToken(preferencesRepository.appContext, token)
+                        cachedDriveToken = null
+                        val retryToken = obtainDriveToken(
+                            promptConsentIfNeeded = true,
+                            actionOnConsent = PendingDriveAction.DownloadAndRestore(snapshot)
+                        )
+                        if (retryToken != null) {
+                            _cloudBackupState.value = _cloudBackupState.value.copy(downloadingSnapshotId = null)
+                            restoreFromDriveSnapshot(snapshot)
+                            return@launch
+                        }
+                    }
+                    _cloudBackupState.value = _cloudBackupState.value.copy(
+                        downloadingSnapshotId = null,
+                        driveError = err.localizedMessage ?: "Failed to download Google Drive snapshot"
+                    )
+                    _events.emit(VaultEvent.Message(err.localizedMessage ?: "Could not download backup"))
+                }
+        }
+    }
+
+    fun deleteDriveSnapshot(snapshot: DriveSnapshotSummary) {
+        viewModelScope.launch {
+            _cloudBackupState.value = _cloudBackupState.value.copy(
+                deletingSnapshotId = snapshot.fileId,
+                driveError = null
+            )
+            val token = obtainDriveToken(
+                promptConsentIfNeeded = true,
+                actionOnConsent = PendingDriveAction.DeleteSnapshot(snapshot)
+            )
+            if (token == null) {
+                _cloudBackupState.value = _cloudBackupState.value.copy(deletingSnapshotId = null)
+                return@launch
+            }
+            driveBackupService.deleteSnapshot(token, snapshot.fileId)
+                .onSuccess {
+                    _cloudBackupState.value = _cloudBackupState.value.copy(
+                        deletingSnapshotId = null,
+                        snapshots = _cloudBackupState.value.snapshots.filterNot { it.fileId == snapshot.fileId }
+                    )
+                    _events.emit(VaultEvent.Message("Deleted Google Drive snapshot"))
+                }
+                .onFailure { err ->
+                    _cloudBackupState.value = _cloudBackupState.value.copy(
+                        deletingSnapshotId = null,
+                        driveError = err.localizedMessage ?: "Failed to delete snapshot"
+                    )
+                    _events.emit(VaultEvent.Message(err.localizedMessage ?: "Could not delete snapshot"))
+                }
+        }
+    }
+
+    fun onDriveConsentIntentResult(resultCode: Int, intent: Intent?) {
+        if (resultCode != Activity.RESULT_OK || intent == null) {
+            pendingDriveAction = null
+            _cloudBackupState.value = _cloudBackupState.value.copy(
+                isSyncingDrive = false,
+                isUploadingToDrive = false,
+                downloadingSnapshotId = null,
+                deletingSnapshotId = null,
+                driveError = "Google Drive permission was cancelled."
+            )
+            emitMessage("Google Drive authorization cancelled")
+            return
+        }
+        val tokenResult = DriveAuthManager.extractTokenFromIntent(preferencesRepository.appContext, intent)
+        tokenResult.onSuccess { token ->
+            cachedDriveToken = token
+            val action = pendingDriveAction
+            pendingDriveAction = null
+            viewModelScope.launch {
+                preferencesRepository.setDriveBackupConnected(true)
+                _cloudBackupState.value = _cloudBackupState.value.copy(
+                    isDriveConnected = true,
+                    driveError = null
+                )
+                when (action) {
+                    is PendingDriveAction.ConnectAndList, null -> refreshDriveSnapshots(promptConsentIfNeeded = false)
+                    is PendingDriveAction.UploadBackup -> exportBackupWithOptions(
+                        destination = BackupExportDestination.DRIVE,
+                        includePlaylistsAndTags = action.includePlaylistsAndTags,
+                        passphrase = action.passphrase
+                    )
+                    is PendingDriveAction.DownloadAndRestore -> restoreFromDriveSnapshot(action.snapshot)
+                    is PendingDriveAction.DeleteSnapshot -> deleteDriveSnapshot(action.snapshot)
+                }
+            }
+        }.onFailure { err ->
+            pendingDriveAction = null
+            _cloudBackupState.value = _cloudBackupState.value.copy(
+                driveError = err.localizedMessage ?: "Google Drive authorization failed"
+            )
+            emitMessage(err.localizedMessage ?: "Google Drive authorization failed")
+        }
+    }
+
+    fun consumePendingConsentPrompt() {
+        _cloudBackupState.value = _cloudBackupState.value.copy(pendingConsentIntentSender = null)
+    }
+
+    fun consumePendingSaveArtifact() {
+        _cloudBackupState.value = _cloudBackupState.value.copy(pendingSaveArtifact = null)
+    }
+
+    fun consumePendingShareArtifact() {
+        _cloudBackupState.value = _cloudBackupState.value.copy(pendingShareArtifact = null)
+    }
+
+    fun beginImportFromJson(
+        jsonText: String,
+        sourceLabel: String = "JSON Backup"
+    ) {
         viewModelScope.launch {
             try {
-                val parsed = BackupService.deserializeFromJson(jsonText)
-                if (parsed.isEmpty()) {
-                    _events.emit(VaultEvent.Message("No valid media items found in backup file"))
-                    return@launch
+                val outcome = withContext(Dispatchers.Default) {
+                    BackupService.parseBackup(jsonText = jsonText, passphrase = null)
                 }
-                mediaRepository.importBackupItems(
-                    userId = currentUserId,
-                    importedItems = parsed,
-                    existingItems = currentItems()
-                ).onSuccess { added ->
-                    _events.emit(
-                        VaultEvent.Message(
-                            "Imported $added new title(s) (${parsed.size - added} duplicate(s) skipped)"
+                when (outcome) {
+                    is BackupParseOutcome.RequiresPassphrase -> {
+                        _cloudBackupState.value = _cloudBackupState.value.copy(
+                            pendingEncryptedImport = PendingEncryptedImport(
+                                rawJson = jsonText,
+                                sourceLabel = sourceLabel,
+                                meta = outcome.meta
+                            )
                         )
-                    )
-                }.onFailure { err ->
-                    _events.emit(VaultEvent.Message(err.localizedMessage ?: "Import failed"))
+                    }
+                    is BackupParseOutcome.Ready -> {
+                        presentRestoreDiffPreview(outcome, sourceLabel)
+                    }
                 }
+            } catch (e: BackupIntegrityException) {
+                _events.emit(VaultEvent.Message(e.message ?: "Backup checksum verification failed"))
             } catch (e: Exception) {
                 _events.emit(VaultEvent.Message("Invalid backup JSON: ${e.localizedMessage ?: "parse error"}"))
             }
         }
+    }
+
+    fun unlockEncryptedBackup(passphrase: String) {
+        val pending = _cloudBackupState.value.pendingEncryptedImport ?: return
+        viewModelScope.launch {
+            _cloudBackupState.value = _cloudBackupState.value.copy(
+                pendingEncryptedImport = pending.copy(isDecrypting = true, passphraseError = null)
+            )
+            try {
+                val outcome = withContext(Dispatchers.Default) {
+                    BackupService.parseBackup(jsonText = pending.rawJson, passphrase = passphrase)
+                }
+                when (outcome) {
+                    is BackupParseOutcome.Ready -> {
+                        _cloudBackupState.value = _cloudBackupState.value.copy(pendingEncryptedImport = null)
+                        presentRestoreDiffPreview(outcome, pending.sourceLabel)
+                    }
+                    is BackupParseOutcome.RequiresPassphrase -> {
+                        _cloudBackupState.value = _cloudBackupState.value.copy(
+                            pendingEncryptedImport = pending.copy(
+                                isDecrypting = false,
+                                passphraseError = "Enter your backup passphrase."
+                            )
+                        )
+                    }
+                }
+            } catch (e: InvalidPassphraseException) {
+                _cloudBackupState.value = _cloudBackupState.value.copy(
+                    pendingEncryptedImport = pending.copy(
+                        isDecrypting = false,
+                        passphraseError = e.message ?: "Incorrect passphrase"
+                    )
+                )
+            } catch (e: BackupIntegrityException) {
+                _cloudBackupState.value = _cloudBackupState.value.copy(
+                    pendingEncryptedImport = pending.copy(
+                        isDecrypting = false,
+                        passphraseError = e.message ?: "Integrity verification failed"
+                    )
+                )
+            } catch (e: Exception) {
+                _cloudBackupState.value = _cloudBackupState.value.copy(
+                    pendingEncryptedImport = pending.copy(
+                        isDecrypting = false,
+                        passphraseError = e.localizedMessage ?: "Could not decrypt backup"
+                    )
+                )
+            }
+        }
+    }
+
+    fun dismissEncryptedPrompt() {
+        _cloudBackupState.value = _cloudBackupState.value.copy(pendingEncryptedImport = null)
+    }
+
+    private suspend fun presentRestoreDiffPreview(
+        ready: BackupParseOutcome.Ready,
+        sourceLabel: String
+    ) {
+        if (ready.bundle.items.isEmpty()) {
+            _events.emit(VaultEvent.Message("Backup verified, but contains 0 media titles"))
+            return
+        }
+        val prefs = syncedPreferences.value
+        val diff = withContext(Dispatchers.Default) {
+            BackupService.computeDiff(
+                ready = ready,
+                currentItems = currentItems(),
+                currentSourceTags = prefs.sourceTags.ifEmpty { SyncedPreferences.DEFAULT_TAGS },
+                currentPlaylists = prefs.customPlaylists
+            )
+        }
+        _cloudBackupState.value = _cloudBackupState.value.copy(
+            pendingRestorePreview = PendingRestorePreview(
+                sourceLabel = sourceLabel,
+                diff = diff
+            )
+        )
+    }
+
+    fun commitRestore(mode: MediaRepository.BackupRestoreMode) {
+        val preview = _cloudBackupState.value.pendingRestorePreview ?: return
+        viewModelScope.launch {
+            _cloudBackupState.value = _cloudBackupState.value.copy(
+                pendingRestorePreview = preview.copy(isCommitting = true)
+            )
+            mediaRepository.restoreBackupBundle(
+                userId = currentUserId,
+                bundle = preview.diff.bundle,
+                mode = mode,
+                existingItems = currentItems(),
+                existingPrefs = syncedPreferences.value
+            ).onSuccess { summary ->
+                val appCtx = preferencesRepository.appContext
+                val refreshed = mediaRepository.fetchMediaItemsOnce(currentUserId).getOrElse { currentItems() }
+                AirDateReminderScheduler.reconcileAll(
+                    context = appCtx,
+                    items = refreshed,
+                    reminderHour = reminderHour.value,
+                    reminderMinute = reminderMinute.value
+                )
+                WidgetSnapshotStore.syncFromItemsAndRefresh(appCtx, refreshed)
+                _cloudBackupState.value = _cloudBackupState.value.copy(pendingRestorePreview = null)
+                val message = if (mode == MediaRepository.BackupRestoreMode.REPLACE_LIBRARY) {
+                    "Replaced vault with ${summary.writtenItems} title(s) & ${summary.restoredPlaylistsCount} playlist(s)"
+                } else {
+                    val extras = if (summary.restoredPlaylistsCount > 0 || summary.restoredTagsCount > 0) {
+                        ", +${summary.restoredPlaylistsCount} playlists"
+                    } else ""
+                    "Merged ${summary.writtenItems} new title(s)$extras (${summary.skippedExisting} existing kept)"
+                }
+                _events.emit(VaultEvent.Message(message))
+            }.onFailure { err ->
+                _cloudBackupState.value = _cloudBackupState.value.copy(
+                    pendingRestorePreview = preview.copy(isCommitting = false)
+                )
+                _events.emit(VaultEvent.Message(err.localizedMessage ?: "Restore failed"))
+            }
+        }
+    }
+
+    fun dismissRestorePreview() {
+        _cloudBackupState.value = _cloudBackupState.value.copy(pendingRestorePreview = null)
+    }
+
+    private suspend fun obtainDriveToken(
+        promptConsentIfNeeded: Boolean,
+        actionOnConsent: PendingDriveAction
+    ): String? {
+        cachedDriveToken?.let { return it }
+        val authOutcome = DriveAuthManager.requestDriveAuthorization(preferencesRepository.appContext)
+        return authOutcome.fold(
+            onSuccess = { outcome ->
+                when (outcome) {
+                    is DriveAuthOutcome.Authorized -> {
+                        cachedDriveToken = outcome.accessToken
+                        outcome.accessToken
+                    }
+                    is DriveAuthOutcome.NeedsConsent -> {
+                        if (promptConsentIfNeeded) {
+                            pendingDriveAction = actionOnConsent
+                            _cloudBackupState.value = _cloudBackupState.value.copy(
+                                pendingConsentIntentSender = outcome.intentSender
+                            )
+                        } else {
+                            _cloudBackupState.value = _cloudBackupState.value.copy(
+                                driveError = "Tap Connect Google Drive to grant backup permission."
+                            )
+                        }
+                        null
+                    }
+                }
+            },
+            onFailure = { err ->
+                _cloudBackupState.value = _cloudBackupState.value.copy(
+                    driveError = err.localizedMessage ?: "Google Drive authorization unavailable"
+                )
+                if (promptConsentIfNeeded) {
+                    _events.emit(VaultEvent.Message(err.localizedMessage ?: "Google Drive authorization failed"))
+                }
+                null
+            }
+        )
     }
 
     private companion object {

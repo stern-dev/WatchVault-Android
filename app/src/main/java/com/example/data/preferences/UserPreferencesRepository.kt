@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.ui.theme.VaultThemePreset
@@ -32,6 +33,8 @@ class UserPreferencesRepository(private val context: Context) {
         val REMINDER_HOUR = intPreferencesKey("air_date_reminder_hour")
         val REMINDER_MINUTE = intPreferencesKey("air_date_reminder_minute")
         val LAST_FIRED_AIR_DATES = stringPreferencesKey("last_fired_air_dates_json")
+        val DRIVE_BACKUP_CONNECTED = booleanPreferencesKey("drive_backup_connected")
+        val LAST_CLOUD_BACKUP_MILLIS = longPreferencesKey("last_cloud_backup_millis")
     }
 
     val pinCode: Flow<String> = context.watchVaultDataStore.data.map { prefs ->
@@ -68,6 +71,14 @@ class UserPreferencesRepository(private val context: Context) {
 
     val reminderMinute: Flow<Int> = context.watchVaultDataStore.data.map { prefs ->
         (prefs[Keys.REMINDER_MINUTE] ?: DEFAULT_REMINDER_MINUTE).coerceIn(0, 59)
+    }
+
+    val driveBackupConnected: Flow<Boolean> = context.watchVaultDataStore.data.map { prefs ->
+        prefs[Keys.DRIVE_BACKUP_CONNECTED] ?: false
+    }
+
+    val lastCloudBackupMillis: Flow<Long?> = context.watchVaultDataStore.data.map { prefs ->
+        prefs[Keys.LAST_CLOUD_BACKUP_MILLIS]?.takeIf { it > 0L }
     }
 
     suspend fun setPinCode(newPin: String) {
@@ -163,6 +174,18 @@ class UserPreferencesRepository(private val context: Context) {
                 obj.remove(itemId)
                 prefs[Keys.LAST_FIRED_AIR_DATES] = obj.toString()
             }
+        }
+    }
+
+    suspend fun setDriveBackupConnected(connected: Boolean) {
+        context.watchVaultDataStore.edit { prefs ->
+            prefs[Keys.DRIVE_BACKUP_CONNECTED] = connected
+        }
+    }
+
+    suspend fun setLastCloudBackupMillis(timestampMillis: Long) {
+        context.watchVaultDataStore.edit { prefs ->
+            prefs[Keys.LAST_CLOUD_BACKUP_MILLIS] = timestampMillis
         }
     }
 
