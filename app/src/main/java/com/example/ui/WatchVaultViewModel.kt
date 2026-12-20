@@ -1,0 +1,1158 @@
+package com.example.ui
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.ai.AiPickMood
+import com.example.data.ai.AiRecommendationService
+import com.example.data.backup.BackupService
+import com.example.data.firestore.EpisodeAdvanceResult
+import com.example.data.firestore.MediaRepository
+import com.example.data.preferences.UserPreferencesRepository
+import com.example.data.tmdb.TmdbBrowseGenre
+import com.example.data.tmdb.TmdbBrowseMediaFilter
+import com.example.data.tmdb.TmdbFranchisePart
+import com.example.data.tmdb.TmdbResolvedDetails
+import com.example.data.tmdb.TmdbSearchCandidate
+import com.example.data.tmdb.TmdbService
+import com.example.model.MediaBucket
+import com.example.model.MediaCategory
+import com.example.model.MediaItem
+import com.example.model.SeasonNote
+import com.example.model.SyncedPreferences
+import com.example.notifications.ReleaseCheckWorker
+import com.example.notifications.ReleaseNotificationHelper
+import com.example.ui.components.HydratedAiPick
+import com.example.ui.theme.VaultThemePreset
+import com.example.widget.WidgetSnapshotStore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class WatchVaultViewModel(
+    private val mediaRepository: MediaRepository,
+    private val tmdbService: TmdbService,
+    private val preferencesRepository: UserPreferencesRepository,
+    private val currentUserId: String,
+    private val aiRecommendationService: AiRecommendationService = AiRecommendationService()
+) : ViewModel() {
+
+    val vaultState: StateFlow<VaultUiState> = mediaRepository.observeMediaItems(currentUserId)
+        .map<List<MediaItem>, VaultUiState> { VaultUiState.Success(it) }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val rootError = firestoreError ?: error
+            Log.w(TAG, "Error observing WatchVault items", rootError)
+            emit(VaultUiState.Error(rootError.message ?: "Failed to sync WatchVault"))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = VaultUiState.Loading
+        )
+
+    private val syncedPreferences: StateFlow<SyncedPreferences> =
+        mediaRepository.observeSyncedPreferences(currentUserId)
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                Log.w(TAG, "Error observing synced preferences", firestoreError ?: error)
+                emit(SyncedPreferences(userId = currentUserId))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = SyncedPreferences(userId = currentUserId)
+            )
+
+    val pinCode: StateFlow<String> = preferencesRepository.pinCode
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UserPreferencesRepository.DEFAULT_PIN
+        )
+
+    val pinLockEnabled: StateFlow<Boolean?> = preferencesRepository.pinLockEnabled
+        .map<Boolean, Boolean?> { it }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = null
+        )
+
+    val biometricEnabled: StateFlow<Boolean> = preferencesRepository.biometricEnabled
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = true
+        )
+
+    val themePreset: StateFlow<VaultThemePreset> = preferencesRepository.themePreset
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = VaultThemePreset.DARK_SLATE
+        )
+
+    val streamingRegion: StateFlow<String> = preferencesRepository.streamingRegion
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = ""
+        )
+
+    val releaseNotificationsEnabled: StateFlow<Boolean> = preferencesRepository.releaseNotificationsEnabled
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = false
+        )
+
+    val sourceTags: StateFlow<List<String>> = syncedPreferences
+        .map { it.sourceTags.ifEmpty { SyncedPreferences.DEFAULT_TAGS } }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = SyncedPreferences.DEFAULT_TAGS
+        )
+
+    val includeSpecials: StateFlow<Boolean> = syncedPreferences
+        .map { it.includeSpecials }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = false
+        )
+
+    val autoCheckReleases: StateFlow<Boolean> = syncedPreferences
+        .map { it.autoCheckReleases }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = true
+        )
+
+    private val _searchState = MutableStateFlow(SearchUiState())
+    val searchState: StateFlow<SearchUiState> = _searchState.asStateFlow()
+
+    private val _richDetailState = MutableStateFlow(RichDetailUiState())
+    val richDetailState: StateFlow<RichDetailUiState> = _richDetailState.asStateFlow()
+
+    private val _aiPicksState = MutableStateFlow(AiPicksUiState())
+    val aiPicksState: StateFlow<AiPicksUiState> = _aiPicksState.asStateFlow()
+
+    private val _selectedItemIds = MutableStateFlow<Set<String>>(emptySet())
+    val selectedItemIds: StateFlow<Set<String>> = _selectedItemIds.asStateFlow()
+
+    private val _isCheckingReleases = MutableStateFlow(false)
+    val isCheckingReleases: StateFlow<Boolean> = _isCheckingReleases.asStateFlow()
+
+    private val _events = MutableSharedFlow<VaultEvent>()
+    val events = _events.asSharedFlow()
+
+    private var searchDebounceJob: Job? = null
+    private var autoCheckTriggeredThisSession = false
+
+    init {
+        viewModelScope.launch {
+            combine(vaultState, syncedPreferences) { state, prefs -> state to prefs }
+                .collect { (state, prefs) ->
+                    if (state is VaultUiState.Success) {
+                        WidgetSnapshotStore.syncFromItemsAndRefresh(
+                            context = preferencesRepository.appContext,
+                            items = state.items
+                        )
+                        if (prefs.autoCheckReleases) {
+                            ReleaseCheckWorker.schedulePeriodic(preferencesRepository.appContext)
+                        }
+                    }
+                    if (!autoCheckTriggeredThisSession && state is VaultUiState.Success) {
+                        val waitingItems = state.items.filter { it.bucket == MediaBucket.WAITING.value }
+                        val lastCheckMs = prefs.lastReleaseCheckAt?.toDate()?.time ?: 0L
+                        val twelveHoursMs = 12L * 60L * 60L * 1000L
+                        val isStale = (System.currentTimeMillis() - lastCheckMs) > twelveHoursMs
+                        if (prefs.autoCheckReleases &&
+                            waitingItems.isNotEmpty() &&
+                            tmdbService.isApiKeyConfigured() &&
+                            isStale
+                        ) {
+                            autoCheckTriggeredThisSession = true
+                            checkWaitingForNewReleases(waitingItems, isAutomatic = true)
+                        }
+                    }
+                }
+        }
+    }
+
+    fun isTmdbConfigured(): Boolean = tmdbService.isApiKeyConfigured()
+
+    fun currentItems(): List<MediaItem> =
+        (vaultState.value as? VaultUiState.Success)?.items ?: emptyList()
+
+    fun findExistingItem(tmdbId: Long, mediaType: String? = null): MediaItem? {
+        val items = currentItems()
+        return if (mediaType != null) {
+            items.firstOrNull { it.tmdbId == tmdbId && it.mediaType == mediaType }
+                ?: items.firstOrNull { it.tmdbId == tmdbId }
+        } else {
+            items.firstOrNull { it.tmdbId == tmdbId }
+        }
+    }
+
+    fun nextWatchedOrder(): Int {
+        val maxOrder = currentItems().mapNotNull { it.watchedOrder }.maxOrNull() ?: 0
+        return maxOrder + 1
+    }
+
+    fun onSearchQueryChanged(query: String) {
+        _searchState.value = _searchState.value.copy(query = query, error = null)
+        searchDebounceJob?.cancel()
+        if (query.trim().length < 2) {
+            _searchState.value = _searchState.value.copy(
+                results = emptyList(),
+                isSearching = false
+            )
+            return
+        }
+        searchDebounceJob = viewModelScope.launch {
+            delay(350)
+            executeSearch(query)
+        }
+    }
+
+    fun submitSearchNow() {
+        searchDebounceJob?.cancel()
+        val query = _searchState.value.query
+        if (query.trim().isEmpty()) return
+        viewModelScope.launch { executeSearch(query) }
+    }
+
+    private suspend fun executeSearch(query: String) {
+        _searchState.value = _searchState.value.copy(isSearching = true, error = null)
+        tmdbService.searchMulti(query)
+            .onSuccess { list ->
+                _searchState.value = _searchState.value.copy(
+                    isSearching = false,
+                    results = list,
+                    error = null
+                )
+            }
+            .onFailure { err ->
+                _searchState.value = _searchState.value.copy(
+                    isSearching = false,
+                    error = err.localizedMessage ?: "Search failed"
+                )
+            }
+    }
+
+    fun selectSearchCandidate(candidate: TmdbSearchCandidate) {
+        viewModelScope.launch {
+            _searchState.value = _searchState.value.copy(
+                selectedCandidate = candidate,
+                isFetchingDetails = true,
+                resolvedDetails = null
+            )
+            tmdbService.fetchFullDetails(
+                tmdbId = candidate.tmdbId,
+                mediaType = candidate.mediaType,
+                includeSpecials = includeSpecials.value
+            ).onSuccess { details ->
+                _searchState.value = _searchState.value.copy(
+                    isFetchingDetails = false,
+                    resolvedDetails = details
+                )
+            }.onFailure { err ->
+                _searchState.value = _searchState.value.copy(
+                    isFetchingDetails = false,
+                    error = err.localizedMessage ?: "Failed to load details"
+                )
+            }
+        }
+    }
+
+    fun dismissCandidateConfiguration() {
+        _searchState.value = _searchState.value.copy(
+            selectedCandidate = null,
+            resolvedDetails = null,
+            isFetchingDetails = false
+        )
+    }
+
+    fun clearSearch() {
+        searchDebounceJob?.cancel()
+        val prev = _searchState.value
+        _searchState.value = SearchUiState(
+            browseFilter = prev.browseFilter,
+            selectedBrowseGenre = prev.selectedBrowseGenre,
+            browseResults = prev.browseResults
+        )
+    }
+
+    fun loadDiscoveryBrowse(
+        filter: TmdbBrowseMediaFilter = _searchState.value.browseFilter,
+        genre: TmdbBrowseGenre? = _searchState.value.selectedBrowseGenre
+    ) {
+        if (!tmdbService.isApiKeyConfigured()) return
+        _searchState.value = _searchState.value.copy(
+            browseFilter = filter,
+            selectedBrowseGenre = genre,
+            isBrowsing = true,
+            browseError = null
+        )
+        viewModelScope.launch {
+            val result = if (genre == null) {
+                tmdbService.fetchTrending(filter)
+            } else {
+                tmdbService.discoverByGenre(filter, genre)
+            }
+            result.onSuccess { list ->
+                _searchState.value = _searchState.value.copy(
+                    isBrowsing = false,
+                    browseResults = list,
+                    browseError = null
+                )
+            }.onFailure { err ->
+                _searchState.value = _searchState.value.copy(
+                    isBrowsing = false,
+                    browseError = err.localizedMessage ?: "Failed to load discovery feed"
+                )
+            }
+        }
+    }
+
+    fun generateAiPicks(mood: AiPickMood, customPrompt: String) {
+        viewModelScope.launch {
+            _aiPicksState.value = _aiPicksState.value.copy(
+                selectedMood = mood,
+                customPrompt = customPrompt,
+                isLoading = true,
+                loadingLabel = "Curating picks with Gemini…",
+                error = null
+            )
+            try {
+                val batch = aiRecommendationService.generateRecommendations(
+                    vaultItems = currentItems(),
+                    mood = mood,
+                    customRequest = customPrompt,
+                    onStreamProgress = { chars ->
+                        if (chars > 40) {
+                            _aiPicksState.value = _aiPicksState.value.copy(
+                                loadingLabel = "Streaming tailored matches…"
+                            )
+                        }
+                    }
+                )
+                _aiPicksState.value = _aiPicksState.value.copy(
+                    loadingLabel = "Fetching artwork & details…"
+                )
+                val hydrated = if (tmdbService.isApiKeyConfigured()) {
+                    coroutineScope {
+                        batch.suggestions.map { suggestion ->
+                            async {
+                                val candidates = tmdbService.searchMulti(suggestion.title).getOrNull().orEmpty()
+                                val match = candidates.firstOrNull {
+                                    it.mediaType == suggestion.mediaType &&
+                                        (suggestion.releaseYear.isBlank() || it.releaseYear == suggestion.releaseYear)
+                                } ?: candidates.firstOrNull { it.mediaType == suggestion.mediaType }
+                                    ?: candidates.firstOrNull()
+                                HydratedAiPick(suggestion = suggestion, tmdbCandidate = match)
+                            }
+                        }.awaitAll()
+                    }
+                } else {
+                    batch.suggestions.map { HydratedAiPick(suggestion = it, tmdbCandidate = null) }
+                }
+
+                _aiPicksState.value = _aiPicksState.value.copy(
+                    isLoading = false,
+                    tasteSummary = batch.tasteSummary,
+                    picks = hydrated,
+                    error = null
+                )
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "AI Picks generation timed out", e)
+                _aiPicksState.value = _aiPicksState.value.copy(
+                    isLoading = false,
+                    error = "AI curation timed out. Check your connection and try again."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI Picks generation failed", e)
+                _aiPicksState.value = _aiPicksState.value.copy(
+                    isLoading = false,
+                    error = e.localizedMessage ?: "Failed to generate AI recommendations."
+                )
+            }
+        }
+    }
+
+    fun quickAddCandidateToUpNext(candidate: TmdbSearchCandidate, sourceTag: String = "") {
+        val existing = findExistingItem(candidate.tmdbId, candidate.mediaType)
+        if (existing != null) {
+            viewModelScope.launch {
+                _events.emit(VaultEvent.Message("\"${existing.title}\" is already in ${existing.bucketEnum().label}"))
+            }
+            return
+        }
+        viewModelScope.launch {
+            _aiPicksState.value = _aiPicksState.value.copy(addingTmdbId = candidate.tmdbId)
+            _richDetailState.value = _richDetailState.value.copy(isAddingSequelId = candidate.tmdbId)
+            val resolved = if (tmdbService.isApiKeyConfigured()) {
+                tmdbService.fetchFullDetails(
+                    tmdbId = candidate.tmdbId,
+                    mediaType = candidate.mediaType,
+                    includeSpecials = includeSpecials.value
+                ).getOrNull()
+            } else null
+
+            val item = MediaItem(
+                id = mediaRepository.docIdFor(candidate.mediaType, candidate.tmdbId),
+                userId = currentUserId,
+                tmdbId = candidate.tmdbId,
+                mediaType = candidate.mediaType,
+                category = candidate.suggestedCategory.value,
+                title = resolved?.title ?: candidate.title,
+                posterPath = resolved?.posterPath ?: candidate.posterPath,
+                releaseYear = resolved?.releaseYear ?: candidate.releaseYear,
+                bucket = MediaBucket.UP_NEXT.value,
+                currentSeason = 1,
+                currentEpisode = 0,
+                seasonsMap = resolved?.seasonsMap ?: emptyList(),
+                totalSeasons = resolved?.totalSeasons ?: 1,
+                seriesStatus = resolved?.seriesStatus ?: "",
+                collectionId = resolved?.collectionId,
+                collectionName = resolved?.collectionName,
+                sequelInfo = resolved?.sequelInfo,
+                nextReleaseDate = resolved?.nextReleaseDate,
+                hasNewUpdate = false,
+                pinned = false,
+                rewatchCount = 0,
+                memoryNote = "",
+                sourceTag = sourceTag.trim(),
+                genres = resolved?.genres ?: emptyList()
+            )
+            mediaRepository.saveNewOrUpdateExistingItem(
+                userId = currentUserId,
+                item = item,
+                nextWatchedOrder = nextWatchedOrder()
+            ).onSuccess {
+                _events.emit(VaultEvent.Message("Added \"${item.title}\" to Up Next"))
+            }.onFailure { err ->
+                _events.emit(VaultEvent.Message(err.localizedMessage ?: "Failed to add item"))
+            }
+            _aiPicksState.value = _aiPicksState.value.copy(addingTmdbId = null)
+            _richDetailState.value = _richDetailState.value.copy(isAddingSequelId = null)
+        }
+    }
+
+    fun saveConfiguredItem(
+        candidate: TmdbSearchCandidate,
+        details: TmdbResolvedDetails?,
+        bucket: MediaBucket,
+        category: MediaCategory,
+        sourceTag: String,
+        memoryNote: String,
+        initialSeason: Int,
+        initialEpisode: Int
+    ) {
+        viewModelScope.launch {
+            val existing = findExistingItem(candidate.tmdbId, candidate.mediaType)
+            val seasonsMap = details?.seasonsMap ?: existing?.seasonsMap ?: emptyList()
+            val totalSeasons = details?.totalSeasons ?: existing?.totalSeasons ?: 1
+            val item = MediaItem(
+                id = existing?.id ?: mediaRepository.docIdFor(candidate.mediaType, candidate.tmdbId),
+                userId = currentUserId,
+                tmdbId = candidate.tmdbId,
+                mediaType = candidate.mediaType,
+                category = category.value,
+                title = details?.title ?: candidate.title,
+                posterPath = details?.posterPath ?: candidate.posterPath,
+                releaseYear = details?.releaseYear ?: candidate.releaseYear,
+                bucket = bucket.value,
+                currentSeason = initialSeason.coerceAtLeast(1),
+                currentEpisode = initialEpisode.coerceAtLeast(0),
+                seasonsMap = seasonsMap,
+                totalSeasons = totalSeasons,
+                seriesStatus = details?.seriesStatus ?: existing?.seriesStatus ?: "",
+                collectionId = details?.collectionId ?: existing?.collectionId,
+                collectionName = details?.collectionName ?: existing?.collectionName,
+                sequelInfo = details?.sequelInfo ?: existing?.sequelInfo,
+                nextReleaseDate = details?.nextReleaseDate ?: existing?.nextReleaseDate,
+                hasNewUpdate = false,
+                pinned = existing?.pinned ?: false,
+                rewatchCount = existing?.rewatchCount ?: 0,
+                memoryNote = memoryNote.trim(),
+                sourceTag = sourceTag.trim(),
+                genres = details?.genres?.takeIf { it.isNotEmpty() } ?: existing?.genres ?: emptyList(),
+                watchedOrder = existing?.watchedOrder
+            )
+            mediaRepository.saveNewOrUpdateExistingItem(
+                userId = currentUserId,
+                item = item,
+                nextWatchedOrder = nextWatchedOrder()
+            ).onSuccess {
+                dismissCandidateConfiguration()
+                _events.emit(VaultEvent.Message("Saved \"${item.title}\" to ${bucket.label}"))
+            }.onFailure { err ->
+                _events.emit(VaultEvent.Message(err.localizedMessage ?: "Failed to save item"))
+            }
+        }
+    }
+
+    fun incrementEpisode(item: MediaItem) {
+        viewModelScope.launch {
+            if (item.mediaType == "movie") {
+                moveToBucket(item, MediaBucket.WATCHED)
+                return@launch
+            }
+            mediaRepository.incrementEpisode(currentUserId, item)
+                .onSuccess { result ->
+                    when (result) {
+                        is EpisodeAdvanceResult.Advanced -> Unit
+                        is EpisodeAdvanceResult.SeasonFinishedPrompt -> {
+                            _events.emit(VaultEvent.SeasonCompleted(result.item))
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _events.emit(VaultEvent.Message(err.localizedMessage ?: "Could not update episode"))
+                }
+        }
+    }
+
+    fun decrementEpisode(item: MediaItem) {
+        if (item.mediaType == "movie") return
+        viewModelScope.launch {
+            mediaRepository.decrementEpisode(currentUserId, item)
+                .onFailure { err ->
+                    _events.emit(VaultEvent.Message(err.localizedMessage ?: "Could not undo episode"))
+                }
+        }
+    }
+
+    fun setSeasonAndEpisode(item: MediaItem, season: Int, episode: Int) {
+        viewModelScope.launch {
+            mediaRepository.setSeasonAndEpisode(
+                userId = currentUserId,
+                itemId = item.id,
+                season = season,
+                episode = episode
+            ).onSuccess {
+                val s = season.toString().padStart(2, '0')
+                val e = episode.toString().padStart(2, '0')
+                _events.emit(VaultEvent.Message("${item.title} set to S$s E$e"))
+            }.onFailure { err ->
+                _events.emit(VaultEvent.Message(err.localizedMessage ?: "Could not jump to episode"))
+            }
+        }
+    }
+
+    fun updateInlineMemoryNote(item: MediaItem, memoryNote: String) {
+        viewModelScope.launch {
+            mediaRepository.updateInlineMemoryNote(
+                userId = currentUserId,
+                itemId = item.id,
+                memoryNote = memoryNote
+            ).onSuccess {
+                _events.emit(VaultEvent.Message("Note saved"))
+            }.onFailure { err ->
+                _events.emit(VaultEvent.Message(err.localizedMessage ?: "Failed to save note"))
+            }
+        }
+    }
+
+    fun togglePinned(item: MediaItem) {
+        viewModelScope.launch {
+            val nextPinned = !item.pinned
+            mediaRepository.togglePinned(currentUserId, item.id, nextPinned)
+                .onSuccess {
+                    val label = if (nextPinned) "Pinned \"${item.title}\" to top" else "Unpinned \"${item.title}\""
+                    _events.emit(VaultEvent.Message(label))
+                }
+                .onFailure { err ->
+                    _events.emit(VaultEvent.Message(err.localizedMessage ?: "Failed to update pin"))
+                }
+        }
+    }
+
+    fun rewatchItem(item: MediaItem) {
+        viewModelScope.launch {
+            mediaRepository.rewatchItem(currentUserId, item)
+                .onSuccess {
+                    _events.emit(
+                        VaultEvent.Message("Started rewatch #${item.rewatchCount + 1} for \"${item.title}\"")
+                    )
+                }
+                .onFailure { err ->
+                    _events.emit(VaultEvent.Message(err.localizedMessage ?: "Failed to start rewatch"))
+                }
+        }
+    }
+
+    fun updatePersonalFeedback(
+        item: MediaItem,
+        personalRating: Int,
+        personalReview: String,
+        seasonNotes: List<SeasonNote>
+    ) {
+        viewModelScope.launch {
+            mediaRepository.updatePersonalFeedback(
+                userId = currentUserId,
+                itemId = item.id,
+                personalRating = personalRating,
+                personalReview = personalReview,
+                seasonNotes = seasonNotes
+            ).onSuccess {
+                _events.emit(VaultEvent.Message("Saved feedback for \"${item.title}\""))
+            }.onFailure { err ->
+                _events.emit(VaultEvent.Message(err.localizedMessage ?: "Failed to save rating & notes"))
+            }
+        }
+    }
+
+    fun loadRichDetail(item: MediaItem) {
+        _richDetailState.value = RichDetailUiState(
+            itemId = item.id,
+            isLoading = tmdbService.isApiKeyConfigured(),
+            details = null,
+            error = if (tmdbService.isApiKeyConfigured()) null else "Add TMDB_API_KEY in Secrets to load overviews, trailers, cast & streaming."
+        )
+        if (!tmdbService.isApiKeyConfigured()) return
+
+        viewModelScope.launch {
+            tmdbService.fetchRichDetailInfo(
+                tmdbId = item.tmdbId,
+                mediaType = item.mediaType,
+                regionOverride = streamingRegion.value
+            ).onSuccess { info ->
+                if (_richDetailState.value.itemId == item.id) {
+                    _richDetailState.value = _richDetailState.value.copy(
+                        isLoading = false,
+                        details = info,
+                        error = null
+                    )
+                }
+                if (item.genres.isEmpty() && info.genres.isNotEmpty() && currentUserId.isNotEmpty()) {
+                    mediaRepository.updateGenres(currentUserId, item.id, info.genres)
+                }
+            }.onFailure { err ->
+                if (_richDetailState.value.itemId == item.id) {
+                    _richDetailState.value = _richDetailState.value.copy(
+                        isLoading = false,
+                        error = err.localizedMessage ?: "Could not load TMDB details"
+                    )
+                }
+            }
+        }
+        if (item.mediaType == "tv") {
+            loadSeasonEpisodes(item.id, item.tmdbId, item.currentSeason.coerceAtLeast(1))
+        }
+    }
+
+    fun loadSeasonEpisodes(itemId: String, tmdbId: Long, seasonNumber: Int) {
+        if (!tmdbService.isApiKeyConfigured()) return
+        val currentState = _richDetailState.value
+        if (currentState.itemId == itemId && currentState.seasonEpisodes.containsKey(seasonNumber)) {
+            return
+        }
+        _richDetailState.value = currentState.copy(
+            loadingSeasonNumber = seasonNumber,
+            seasonError = null
+        )
+        viewModelScope.launch {
+            tmdbService.fetchSeasonEpisodes(tmdbId = tmdbId, seasonNumber = seasonNumber)
+                .onSuccess { episodes ->
+                    val latest = _richDetailState.value
+                    if (latest.itemId == itemId) {
+                        _richDetailState.value = latest.copy(
+                            seasonEpisodes = latest.seasonEpisodes + (seasonNumber to episodes),
+                            loadingSeasonNumber = null,
+                            seasonError = null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    val latest = _richDetailState.value
+                    if (latest.itemId == itemId) {
+                        _richDetailState.value = latest.copy(
+                            loadingSeasonNumber = null,
+                            seasonError = err.localizedMessage ?: "Could not load Season $seasonNumber episodes"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun clearRichDetail() {
+        _richDetailState.value = RichDetailUiState()
+    }
+
+    fun quickAddSequelToUpNext(part: TmdbFranchisePart, sourceTag: String = "") {
+        if (findExistingItem(part.tmdbId, "movie") != null) {
+            viewModelScope.launch {
+                _events.emit(VaultEvent.Message("\"${part.title}\" is already in your vault"))
+            }
+            return
+        }
+        viewModelScope.launch {
+            _richDetailState.value = _richDetailState.value.copy(isAddingSequelId = part.tmdbId)
+            val resolved = if (tmdbService.isApiKeyConfigured()) {
+                tmdbService.fetchFullDetails(part.tmdbId, "movie", includeSpecials = false).getOrNull()
+            } else null
+
+            val category = if (part.isAnimation) MediaCategory.ANIMATION else MediaCategory.MOVIE
+            val item = MediaItem(
+                id = mediaRepository.docIdFor("movie", part.tmdbId),
+                userId = currentUserId,
+                tmdbId = part.tmdbId,
+                mediaType = "movie",
+                category = category.value,
+                title = resolved?.title ?: part.title,
+                posterPath = resolved?.posterPath ?: part.posterPath,
+                releaseYear = resolved?.releaseYear ?: part.releaseDate?.take(4).orEmpty(),
+                bucket = MediaBucket.UP_NEXT.value,
+                currentSeason = 1,
+                currentEpisode = 0,
+                seasonsMap = emptyList(),
+                totalSeasons = 1,
+                seriesStatus = resolved?.seriesStatus ?: "Released",
+                collectionId = resolved?.collectionId,
+                collectionName = resolved?.collectionName,
+                sequelInfo = resolved?.sequelInfo,
+                nextReleaseDate = resolved?.nextReleaseDate ?: part.releaseDate,
+                hasNewUpdate = false,
+                pinned = false,
+                rewatchCount = 0,
+                memoryNote = "",
+                sourceTag = sourceTag.trim(),
+                genres = resolved?.genres ?: emptyList()
+            )
+            mediaRepository.saveNewOrUpdateExistingItem(
+                userId = currentUserId,
+                item = item,
+                nextWatchedOrder = nextWatchedOrder()
+            ).onSuccess {
+                _events.emit(VaultEvent.Message("Added \"${item.title}\" to Up Next"))
+            }.onFailure { err ->
+                _events.emit(VaultEvent.Message(err.localizedMessage ?: "Failed to add sequel"))
+            }
+            _richDetailState.value = _richDetailState.value.copy(isAddingSequelId = null)
+        }
+    }
+
+    fun updateProgressManually(
+        item: MediaItem,
+        season: Int,
+        episode: Int,
+        memoryNote: String,
+        category: MediaCategory,
+        sourceTag: String
+    ) {
+        viewModelScope.launch {
+            val updated = item.copy(
+                currentSeason = season.coerceAtLeast(1),
+                currentEpisode = episode.coerceAtLeast(0),
+                memoryNote = memoryNote.trim(),
+                category = category.value,
+                sourceTag = sourceTag.trim()
+            )
+            mediaRepository.saveNewOrUpdateExistingItem(
+                userId = currentUserId,
+                item = updated,
+                nextWatchedOrder = nextWatchedOrder()
+            ).onSuccess {
+                _events.emit(VaultEvent.Message("Saved changes for ${item.title}"))
+            }.onFailure { err ->
+                _events.emit(VaultEvent.Message(err.localizedMessage ?: "Failed to save changes"))
+            }
+        }
+    }
+
+    fun moveToBucket(
+        item: MediaItem,
+        targetBucket: MediaBucket,
+        resetToStart: Boolean = false
+    ) {
+        viewModelScope.launch {
+            mediaRepository.moveToBucket(
+                userId = currentUserId,
+                item = item,
+                targetBucket = targetBucket,
+                nextWatchedOrder = nextWatchedOrder(),
+                resetToStart = resetToStart
+            ).onSuccess {
+                _events.emit(VaultEvent.Message("Moved \"${item.title}\" to ${targetBucket.label}"))
+            }.onFailure { err ->
+                _events.emit(VaultEvent.Message(err.localizedMessage ?: "Failed to move item"))
+            }
+        }
+    }
+
+    fun deleteItem(item: MediaItem) {
+        viewModelScope.launch {
+            mediaRepository.deleteItem(currentUserId, item.id)
+                .onSuccess {
+                    _events.emit(VaultEvent.Message("Removed \"${item.title}\" from vault"))
+                }
+                .onFailure { err ->
+                    _events.emit(VaultEvent.Message(err.localizedMessage ?: "Failed to remove item"))
+                }
+        }
+    }
+
+    fun checkWaitingForNewReleases(
+        waitingItems: List<MediaItem>,
+        isAutomatic: Boolean = false
+    ) {
+        if (_isCheckingReleases.value) return
+        if (!tmdbService.isApiKeyConfigured()) {
+            if (!isAutomatic) {
+                viewModelScope.launch {
+                    _events.emit(VaultEvent.Message("Set TMDB_API_KEY in AI Studio Secrets to check releases"))
+                }
+            }
+            return
+        }
+        if (waitingItems.isEmpty()) {
+            if (!isAutomatic) {
+                viewModelScope.launch {
+                    _events.emit(VaultEvent.Message("No titles in Waiting to check"))
+                }
+            }
+            return
+        }
+        viewModelScope.launch {
+            _isCheckingReleases.value = true
+            var newReleaseCount = 0
+            try {
+                for (item in waitingItems) {
+                    val result = tmdbService.fetchFullDetails(
+                        tmdbId = item.tmdbId,
+                        mediaType = item.mediaType,
+                        includeSpecials = includeSpecials.value
+                    )
+                    val details = result.getOrNull() ?: continue
+                    val hasNew = if (item.mediaType == "tv") {
+                        val highestKnownSeason = item.regularSeasons().maxOfOrNull { it.seasonNumber } ?: item.totalSeasons
+                        val highestRemoteSeason = details.seasonsMap
+                            .filter { it.seasonNumber > 0 && it.episodeCount > 0 }
+                            .maxOfOrNull { it.seasonNumber } ?: details.totalSeasons
+                        details.totalSeasons > item.totalSeasons || highestRemoteSeason > highestKnownSeason
+                    } else {
+                        details.hasReleasedSequel ||
+                            (!details.sequelInfo.isNullOrBlank() && details.sequelInfo != item.sequelInfo)
+                    }
+                    val finalFlag = item.hasNewUpdate || hasNew
+                    if (hasNew) newReleaseCount++
+                    mediaRepository.updateFromTmdbCheck(
+                        userId = currentUserId,
+                        itemId = item.id,
+                        title = details.title,
+                        posterPath = details.posterPath,
+                        releaseYear = details.releaseYear,
+                        seasonsMap = details.seasonsMap,
+                        totalSeasons = details.totalSeasons,
+                        seriesStatus = details.seriesStatus,
+                        collectionId = details.collectionId,
+                        collectionName = details.collectionName,
+                        sequelInfo = details.sequelInfo,
+                        nextReleaseDate = details.nextReleaseDate,
+                        hasNewUpdate = finalFlag
+                    )
+                }
+
+                val prefs = syncedPreferences.value
+                mediaRepository.saveSyncedPreferences(
+                    userId = currentUserId,
+                    sourceTags = prefs.sourceTags,
+                    includeSpecials = prefs.includeSpecials,
+                    autoCheckReleases = prefs.autoCheckReleases,
+                    markReleaseCheckNow = true
+                )
+
+                if (releaseNotificationsEnabled.value) {
+                    val refreshed = mediaRepository.fetchMediaItemsOnce(currentUserId).getOrElse { currentItems() }
+                    val alerts = ReleaseNotificationHelper.findAlertableItems(refreshed)
+                    if (alerts.isNotEmpty()) {
+                        val sig = ReleaseNotificationHelper.buildReleaseSignature(refreshed)
+                        if (ReleaseNotificationHelper.notifyForReleases(preferencesRepository.appContext, alerts) && sig.isNotBlank()) {
+                            preferencesRepository.setLastNotifiedReleaseSignature(sig)
+                        }
+                    }
+                }
+
+                if (isAutomatic) {
+                    if (newReleaseCount > 0) {
+                        _events.emit(
+                            VaultEvent.Message("New release alert: $newReleaseCount show/sequel update(s) in Waiting!")
+                        )
+                    }
+                } else {
+                    val msg = if (newReleaseCount > 0) {
+                        "Checked ${waitingItems.size} titles • $newReleaseCount new release(s) found!"
+                    } else {
+                        "Checked ${waitingItems.size} titles • All up to date"
+                    }
+                    _events.emit(VaultEvent.Message(msg))
+                }
+            } finally {
+                _isCheckingReleases.value = false
+            }
+        }
+    }
+
+    fun updatePin(newPin: String) {
+        viewModelScope.launch {
+            preferencesRepository.setPinCode(newPin)
+            _events.emit(VaultEvent.Message("Vault PIN updated"))
+        }
+    }
+
+    fun setPinLockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setPinLockEnabled(enabled)
+        }
+    }
+
+    fun setBiometricEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setBiometricEnabled(enabled)
+        }
+    }
+
+    fun setThemePreset(preset: VaultThemePreset) {
+        viewModelScope.launch {
+            preferencesRepository.setThemePreset(preset)
+        }
+    }
+
+    fun setStreamingRegion(regionCode: String) {
+        viewModelScope.launch {
+            preferencesRepository.setStreamingRegion(regionCode)
+            val label = tmdbService.resolveRegionCode(regionCode)
+            _events.emit(VaultEvent.Message("Streaming region set to $label"))
+        }
+    }
+
+    fun resolvedStreamingRegion(): String = tmdbService.resolveRegionCode(streamingRegion.value)
+
+    fun setReleaseNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setReleaseNotificationsEnabled(enabled)
+            val appCtx = preferencesRepository.appContext
+            if (enabled) {
+                ReleaseNotificationHelper.ensureChannel(appCtx)
+                ReleaseCheckWorker.schedulePeriodic(appCtx)
+                val alertItems = ReleaseNotificationHelper.findAlertableItems(currentItems())
+                if (alertItems.isNotEmpty()) {
+                    val sig = ReleaseNotificationHelper.buildReleaseSignature(currentItems())
+                    if (ReleaseNotificationHelper.notifyForReleases(appCtx, alertItems) && sig.isNotBlank()) {
+                        preferencesRepository.setLastNotifiedReleaseSignature(sig)
+                    }
+                }
+                _events.emit(VaultEvent.Message("Release notifications enabled"))
+            } else {
+                _events.emit(VaultEvent.Message("Release notifications paused"))
+            }
+        }
+    }
+
+    fun sendTestReleaseNotification() {
+        viewModelScope.launch {
+            val appCtx = preferencesRepository.appContext
+            val waitingAlerts = ReleaseNotificationHelper.findAlertableItems(currentItems())
+            val sampleTargets = waitingAlerts.ifEmpty {
+                currentItems().filter { it.bucket == MediaBucket.WAITING.value }.take(1)
+            }.ifEmpty {
+                currentItems().take(1)
+            }
+            if (sampleTargets.isEmpty()) {
+                _events.emit(VaultEvent.Message("Add a title to your vault first to preview alerts"))
+                return@launch
+            }
+            val posted = ReleaseNotificationHelper.notifyForReleases(appCtx, sampleTargets)
+            _events.emit(
+                VaultEvent.Message(
+                    if (posted) "Release alert sent to notification shade" else "Grant notification permission first"
+                )
+            )
+        }
+    }
+
+    fun toggleSelection(itemId: String) {
+        val current = _selectedItemIds.value
+        _selectedItemIds.value = if (current.contains(itemId)) current - itemId else current + itemId
+    }
+
+    fun selectAllVisible(items: List<MediaItem>) {
+        _selectedItemIds.value = items.map { it.id }.toSet()
+    }
+
+    fun clearSelection() {
+        _selectedItemIds.value = emptySet()
+    }
+
+    fun batchMoveSelectedToBucket(targetBucket: MediaBucket) {
+        val ids = _selectedItemIds.value
+        val targets = currentItems().filter { ids.contains(it.id) }
+        if (targets.isEmpty()) return
+        viewModelScope.launch {
+            mediaRepository.batchMoveToBucket(
+                userId = currentUserId,
+                items = targets,
+                targetBucket = targetBucket,
+                startingWatchedOrder = nextWatchedOrder()
+            ).onSuccess { count ->
+                _selectedItemIds.value = emptySet()
+                _events.emit(VaultEvent.Message("Moved $count title(s) to ${targetBucket.label}"))
+            }.onFailure { err ->
+                _events.emit(VaultEvent.Message(err.localizedMessage ?: "Batch move failed"))
+            }
+        }
+    }
+
+    fun batchApplySourceTag(sourceTag: String) {
+        val ids = _selectedItemIds.value
+        val targets = currentItems().filter { ids.contains(it.id) }
+        if (targets.isEmpty()) return
+        viewModelScope.launch {
+            mediaRepository.batchUpdateSourceTag(
+                userId = currentUserId,
+                items = targets,
+                sourceTag = sourceTag
+            ).onSuccess { count ->
+                _selectedItemIds.value = emptySet()
+                val label = if (sourceTag.isBlank()) "Cleared tag" else "Tagged \"$sourceTag\""
+                _events.emit(VaultEvent.Message("$label on $count title(s)"))
+            }.onFailure { err ->
+                _events.emit(VaultEvent.Message(err.localizedMessage ?: "Batch tag update failed"))
+            }
+        }
+    }
+
+    fun batchDeleteSelected() {
+        val ids = _selectedItemIds.value.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            mediaRepository.batchDeleteItems(currentUserId, ids)
+                .onSuccess { count ->
+                    _selectedItemIds.value = emptySet()
+                    _events.emit(VaultEvent.Message("Removed $count title(s) from vault"))
+                }
+                .onFailure { err ->
+                    _events.emit(VaultEvent.Message(err.localizedMessage ?: "Batch delete failed"))
+                }
+        }
+    }
+
+    fun addSourceTag(tag: String) {
+        val clean = tag.trim().take(60)
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val prefs = syncedPreferences.value
+            val current = prefs.sourceTags.ifEmpty { SyncedPreferences.DEFAULT_TAGS }
+            if (current.none { it.equals(clean, ignoreCase = true) }) {
+                mediaRepository.saveSyncedPreferences(
+                    userId = currentUserId,
+                    sourceTags = current + clean,
+                    includeSpecials = prefs.includeSpecials,
+                    autoCheckReleases = prefs.autoCheckReleases
+                )
+            }
+        }
+    }
+
+    fun removeSourceTag(tag: String) {
+        viewModelScope.launch {
+            val prefs = syncedPreferences.value
+            val current = prefs.sourceTags.ifEmpty { SyncedPreferences.DEFAULT_TAGS }
+            val updated = current.filterNot { it.equals(tag, ignoreCase = true) }
+            mediaRepository.saveSyncedPreferences(
+                userId = currentUserId,
+                sourceTags = updated,
+                includeSpecials = prefs.includeSpecials,
+                autoCheckReleases = prefs.autoCheckReleases
+            )
+        }
+    }
+
+    fun setIncludeSpecials(include: Boolean) {
+        viewModelScope.launch {
+            val prefs = syncedPreferences.value
+            mediaRepository.saveSyncedPreferences(
+                userId = currentUserId,
+                sourceTags = prefs.sourceTags,
+                includeSpecials = include,
+                autoCheckReleases = prefs.autoCheckReleases
+            )
+        }
+    }
+
+    fun setAutoCheckReleases(enabled: Boolean) {
+        viewModelScope.launch {
+            val prefs = syncedPreferences.value
+            mediaRepository.saveSyncedPreferences(
+                userId = currentUserId,
+                sourceTags = prefs.sourceTags,
+                includeSpecials = prefs.includeSpecials,
+                autoCheckReleases = enabled
+            )
+        }
+    }
+
+    fun exportBackupJson(): String = BackupService.serializeToJson(currentItems())
+
+    fun importBackupJson(jsonText: String) {
+        viewModelScope.launch {
+            try {
+                val parsed = BackupService.deserializeFromJson(jsonText)
+                if (parsed.isEmpty()) {
+                    _events.emit(VaultEvent.Message("No valid media items found in backup file"))
+                    return@launch
+                }
+                mediaRepository.importBackupItems(
+                    userId = currentUserId,
+                    importedItems = parsed,
+                    existingItems = currentItems()
+                ).onSuccess { added ->
+                    _events.emit(
+                        VaultEvent.Message(
+                            "Imported $added new title(s) (${parsed.size - added} duplicate(s) skipped)"
+                        )
+                    )
+                }.onFailure { err ->
+                    _events.emit(VaultEvent.Message(err.localizedMessage ?: "Import failed"))
+                }
+            } catch (e: Exception) {
+                _events.emit(VaultEvent.Message("Invalid backup JSON: ${e.localizedMessage ?: "parse error"}"))
+            }
+        }
+    }
+
+    private companion object {
+        const val TAG = "WatchVaultVM"
+        const val STOP_TIMEOUT_MILLIS = 5000L
+    }
+}

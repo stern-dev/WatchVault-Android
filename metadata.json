@@ -1,0 +1,6 @@
+{
+  "name": "WatchVault",
+  "description": "Personal media tracker for movies, TV shows, and animations with episode progress, TMDB lookup, and real-time sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
