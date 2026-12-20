@@ -27,6 +27,7 @@ import com.example.ui.theme.VaultThemePreset
 import com.example.widget.WidgetSnapshotStore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -44,6 +45,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class WatchVaultViewModel(
     private val mediaRepository: MediaRepository,
@@ -181,32 +183,43 @@ class WatchVaultViewModel(
 
     private var searchDebounceJob: Job? = null
     private var autoCheckTriggeredThisSession = false
+    private var workScheduledThisSession = false
 
     init {
         viewModelScope.launch {
             combine(vaultState, syncedPreferences) { state, prefs -> state to prefs }
                 .collect { (state, prefs) ->
                     if (state is VaultUiState.Success) {
-                        WidgetSnapshotStore.syncFromItemsAndRefresh(
-                            context = preferencesRepository.appContext,
-                            items = state.items
-                        )
-                        if (prefs.autoCheckReleases) {
-                            ReleaseCheckWorker.schedulePeriodic(preferencesRepository.appContext)
+                        val itemsSnapshot = state.items
+                        val shouldScheduleWork = prefs.autoCheckReleases && !workScheduledThisSession
+                        if (shouldScheduleWork) {
+                            workScheduledThisSession = true
+                        }
+                        launch(Dispatchers.IO) {
+                            WidgetSnapshotStore.syncFromItemsAndRefresh(
+                                context = preferencesRepository.appContext,
+                                items = itemsSnapshot
+                            )
+                            if (shouldScheduleWork) {
+                                ReleaseCheckWorker.schedulePeriodic(preferencesRepository.appContext)
+                            }
                         }
                     }
                     if (!autoCheckTriggeredThisSession && state is VaultUiState.Success) {
-                        val waitingItems = state.items.filter { it.bucket == MediaBucket.WAITING.value }
+                        val checkTargets = state.items.filter { item ->
+                            item.bucket == MediaBucket.WAITING.value ||
+                                (item.bucket == MediaBucket.WATCHING.value && item.isReturningTvSeries())
+                        }
                         val lastCheckMs = prefs.lastReleaseCheckAt?.toDate()?.time ?: 0L
                         val twelveHoursMs = 12L * 60L * 60L * 1000L
                         val isStale = (System.currentTimeMillis() - lastCheckMs) > twelveHoursMs
                         if (prefs.autoCheckReleases &&
-                            waitingItems.isNotEmpty() &&
+                            checkTargets.isNotEmpty() &&
                             tmdbService.isApiKeyConfigured() &&
                             isStale
                         ) {
                             autoCheckTriggeredThisSession = true
-                            checkWaitingForNewReleases(waitingItems, isAutomatic = true)
+                            checkWaitingForNewReleases(checkTargets, isAutomatic = true)
                         }
                     }
                 }
@@ -900,8 +913,14 @@ class WatchVaultViewModel(
         }
     }
 
+    fun emitMessage(text: String) {
+        viewModelScope.launch {
+            _events.emit(VaultEvent.Message(text))
+        }
+    }
+
     fun checkWaitingForNewReleases(
-        waitingItems: List<MediaItem>,
+        targetItems: List<MediaItem>,
         isAutomatic: Boolean = false
     ) {
         if (_isCheckingReleases.value) return
@@ -913,10 +932,11 @@ class WatchVaultViewModel(
             }
             return
         }
-        if (waitingItems.isEmpty()) {
+        val distinctTargets = targetItems.distinctBy { it.id }
+        if (distinctTargets.isEmpty()) {
             if (!isAutomatic) {
                 viewModelScope.launch {
-                    _events.emit(VaultEvent.Message("No titles in Waiting to check"))
+                    _events.emit(VaultEvent.Message("No Waiting or Returning titles to check"))
                 }
             }
             return
@@ -925,14 +945,17 @@ class WatchVaultViewModel(
             _isCheckingReleases.value = true
             var newReleaseCount = 0
             try {
-                for (item in waitingItems) {
+                for (item in distinctTargets) {
                     val result = tmdbService.fetchFullDetails(
                         tmdbId = item.tmdbId,
                         mediaType = item.mediaType,
                         includeSpecials = includeSpecials.value
                     )
                     val details = result.getOrNull() ?: continue
-                    val hasNew = if (item.mediaType == "tv") {
+                    val isWaitingBucket = item.bucket == MediaBucket.WAITING.value
+                    val hasNew = if (!isWaitingBucket) {
+                        false
+                    } else if (item.mediaType == "tv") {
                         val highestKnownSeason = item.regularSeasons().maxOfOrNull { it.seasonNumber } ?: item.totalSeasons
                         val highestRemoteSeason = details.seasonsMap
                             .filter { it.seasonNumber > 0 && it.episodeCount > 0 }
@@ -942,7 +965,7 @@ class WatchVaultViewModel(
                         details.hasReleasedSequel ||
                             (!details.sequelInfo.isNullOrBlank() && details.sequelInfo != item.sequelInfo)
                     }
-                    val finalFlag = item.hasNewUpdate || hasNew
+                    val finalFlag = if (isWaitingBucket) (item.hasNewUpdate || hasNew) else item.hasNewUpdate
                     if (hasNew) newReleaseCount++
                     mediaRepository.updateFromTmdbCheck(
                         userId = currentUserId,
@@ -991,9 +1014,9 @@ class WatchVaultViewModel(
                     }
                 } else {
                     val msg = if (newReleaseCount > 0) {
-                        "Checked ${waitingItems.size} titles • $newReleaseCount new release(s) found!"
+                        "Checked ${distinctTargets.size} titles • $newReleaseCount new release(s) found!"
                     } else {
-                        "Checked ${waitingItems.size} titles • All up to date"
+                        "Checked ${distinctTargets.size} titles • All up to date"
                     }
                     _events.emit(VaultEvent.Message(msg))
                 }

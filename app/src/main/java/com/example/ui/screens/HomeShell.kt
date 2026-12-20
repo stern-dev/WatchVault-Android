@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -72,6 +71,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -181,6 +182,9 @@ fun HomeShell(
     val waitingItems = remember(allItems) {
         allItems.filter { it.bucket == MediaBucket.WAITING.value }
     }
+    val returningWatchingItems = remember(watchingItems) {
+        watchingItems.filter { it.isReturningTvSeries() }
+    }
     val upNextItems = remember(allItems) {
         allItems.filter { it.bucket == MediaBucket.UP_NEXT.value }
     }
@@ -194,11 +198,14 @@ fun HomeShell(
         allItems.firstOrNull { it.id == targetId }
     }
 
-    AmbientGlassBackdrop {
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavRail = maxWidth >= 600.dp
-        val isSplitPane = maxWidth >= 840.dp
+    val density = LocalDensity.current
+    val containerWidthPx = LocalWindowInfo.current.containerSize.width
+    val windowWidthDp = with(density) { containerWidthPx.toDp() }
+    val useNavRail = windowWidthDp >= 600.dp
+    val isSplitPane = windowWidthDp >= 840.dp
 
+    AmbientGlassBackdrop {
+    Box(modifier = Modifier.fillMaxSize()) {
         BackHandler(
             enabled = selectedItemIds.isNotEmpty() || (isSplitPane && activeDetailItem != null)
         ) {
@@ -643,6 +650,7 @@ fun HomeShell(
                                 MediaBucket.WAITING -> {
                                     WaitingTab(
                                         items = waitingItems,
+                                        returningWatchingItems = returningWatchingItems,
                                         selectedCategory = selectedCategory,
                                         availableTags = sourceTags,
                                         selectedPlaylist = selectedPlaylist,
@@ -657,6 +665,8 @@ fun HomeShell(
                                         onMoveToWatching = { item ->
                                             viewModel.moveToBucket(item, MediaBucket.WATCHING)
                                         },
+                                        onPlusOneEp = { viewModel.incrementEpisode(it) },
+                                        onStatusMessage = viewModel::emitMessage,
                                         onCardClick = openDetailFor,
                                         onEditDialogClick = { editingItem = it },
                                         onSaveInlineNote = { item, note ->

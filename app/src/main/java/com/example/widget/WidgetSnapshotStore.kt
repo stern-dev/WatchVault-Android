@@ -8,6 +8,8 @@ import androidx.glance.appwidget.state.updateAppWidgetState
 import com.example.model.MediaBucket
 import com.example.model.MediaItem
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -75,7 +77,7 @@ object WidgetSnapshotStore {
         }
     }
 
-    suspend fun syncFromItemsAndRefresh(context: Context, items: List<MediaItem>) {
+    suspend fun syncFromItemsAndRefresh(context: Context, items: List<MediaItem>) = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         val watching = items
             .filter { it.bucket == MediaBucket.WATCHING.value }
@@ -108,13 +110,13 @@ object WidgetSnapshotStore {
         val serialized = root.toString()
         val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val previous = prefs.getString(KEY_PAYLOAD, null)
-        if (previous == serialized) return
+        if (previous == serialized) return@withContext
 
         prefs.edit().putString(KEY_PAYLOAD, serialized).apply()
         refreshAllWidgets(appContext)
     }
 
-    suspend fun clearAndRefresh(context: Context) {
+    suspend fun clearAndRefresh(context: Context) = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         val root = JSONObject().apply {
             put("isSignedIn", false)
@@ -122,16 +124,16 @@ object WidgetSnapshotStore {
             put("watching", JSONArray())
         }.toString()
         val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        if (prefs.getString(KEY_PAYLOAD, null) == root) return
+        if (prefs.getString(KEY_PAYLOAD, null) == root) return@withContext
         prefs.edit().putString(KEY_PAYLOAD, root).apply()
         refreshAllWidgets(appContext)
     }
 
-    suspend fun refreshAllWidgets(context: Context) {
+    suspend fun refreshAllWidgets(context: Context) = withContext(Dispatchers.IO) {
         try {
             val manager = GlanceAppWidgetManager(context)
             val glanceIds = manager.getGlanceIds(WatchVaultWidget::class.java)
-            if (glanceIds.isEmpty()) return
+            if (glanceIds.isEmpty()) return@withContext
             val widget = WatchVaultWidget()
             for (glanceId in glanceIds) {
                 updateAppWidgetState(context, glanceId) { prefs ->

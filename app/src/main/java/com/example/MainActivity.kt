@@ -19,7 +19,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.credentials.CredentialManager
 import androidx.fragment.app.FragmentActivity
@@ -47,32 +46,33 @@ import com.example.widget.WidgetSnapshotStore
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
-        ReleaseNotificationHelper.ensureChannel(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         setContent {
             val context = LocalContext.current
-            val prefsRepo = remember(context) { UserPreferencesRepository(context.applicationContext) }
-            val themePreset by prefsRepo.themePreset.collectAsStateWithLifecycle(initialValue = null)
+            val appContext = remember(context) { context.applicationContext }
+            val prefsRepo = remember(appContext) { UserPreferencesRepository(appContext) }
+            val themePreset by prefsRepo.themePreset.collectAsStateWithLifecycle(
+                initialValue = VaultThemePreset.DARK_SLATE
+            )
 
-            val activeTheme = themePreset
-            if (activeTheme == null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black)
-                )
-            } else {
-                WatchVaultTheme(themePreset = activeTheme) {
-                    AppContent(prefsRepo)
+            LaunchedEffect(appContext) {
+                withContext(Dispatchers.IO) {
+                    ReleaseNotificationHelper.ensureChannel(appContext)
                 }
+            }
+
+            WatchVaultTheme(themePreset = themePreset) {
+                AppContent(prefsRepo)
             }
         }
     }

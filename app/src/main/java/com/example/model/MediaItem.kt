@@ -115,6 +115,14 @@ data class MediaItem(
     fun regularSeasons(): List<SeasonInfo> =
         seasonsMap.filter { it.seasonNumber > 0 }.sortedBy { it.seasonNumber }
 
+    fun isReturningTvSeries(): Boolean {
+        if (mediaType != "tv") return false
+        return seriesStatus.isBlank() ||
+            seriesStatus.equals("Returning Series", ignoreCase = true) ||
+            seriesStatus.equals("In Production", ignoreCase = true) ||
+            seriesStatus.equals("Planned", ignoreCase = true)
+    }
+
     fun noteForSeason(season: Int): String =
         seasonNotes.firstOrNull { it.seasonNumber == season }?.note.orEmpty()
 

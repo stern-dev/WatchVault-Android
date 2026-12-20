@@ -1,11 +1,11 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -51,49 +52,49 @@ fun AmbientGlassBackdrop(
             .fillMaxSize()
             .background(bgColor)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val topOrbCenter = Offset(x = size.width * 0.16f, y = size.height * 0.10f)
-            val topOrbRadius = size.maxDimension * 0.54f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(primaryOrb, primaryOrb.copy(alpha = primaryOrb.alpha * 0.35f), Color.Transparent),
-                    center = topOrbCenter,
-                    radius = topOrbRadius
-                ),
-                radius = topOrbRadius,
-                center = topOrbCenter
-            )
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val topOrbCenter = Offset(x = size.width * 0.16f, y = size.height * 0.10f)
+                    val topOrbRadius = size.maxDimension * 0.54f
+                    val topBrush = Brush.radialGradient(
+                        colors = listOf(primaryOrb, primaryOrb.copy(alpha = primaryOrb.alpha * 0.35f), Color.Transparent),
+                        center = topOrbCenter,
+                        radius = topOrbRadius
+                    )
 
-            val midOrbCenter = Offset(x = size.width * 0.88f, y = size.height * 0.36f)
-            val midOrbRadius = size.maxDimension * 0.58f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(secondaryOrb, secondaryOrb.copy(alpha = secondaryOrb.alpha * 0.3f), Color.Transparent),
-                    center = midOrbCenter,
-                    radius = midOrbRadius
-                ),
-                radius = midOrbRadius,
-                center = midOrbCenter
-            )
+                    val midOrbCenter = Offset(x = size.width * 0.88f, y = size.height * 0.36f)
+                    val midOrbRadius = size.maxDimension * 0.58f
+                    val midBrush = Brush.radialGradient(
+                        colors = listOf(secondaryOrb, secondaryOrb.copy(alpha = secondaryOrb.alpha * 0.3f), Color.Transparent),
+                        center = midOrbCenter,
+                        radius = midOrbRadius
+                    )
 
-            if (showBottomGlow) {
-                val lowerOrbCenter = Offset(x = size.width * 0.28f, y = size.height * 0.86f)
-                val lowerOrbRadius = size.maxDimension * 0.52f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            primaryOrb.copy(alpha = primaryOrb.alpha * 0.72f),
-                            secondaryOrb.copy(alpha = secondaryOrb.alpha * 0.25f),
-                            Color.Transparent
-                        ),
-                        center = lowerOrbCenter,
-                        radius = lowerOrbRadius
-                    ),
-                    radius = lowerOrbRadius,
-                    center = lowerOrbCenter
-                )
-            }
-        }
+                    val lowerOrbCenter = Offset(x = size.width * 0.28f, y = size.height * 0.86f)
+                    val lowerOrbRadius = size.maxDimension * 0.52f
+                    val lowerBrush = if (showBottomGlow) {
+                        Brush.radialGradient(
+                            colors = listOf(
+                                primaryOrb.copy(alpha = primaryOrb.alpha * 0.72f),
+                                secondaryOrb.copy(alpha = secondaryOrb.alpha * 0.25f),
+                                Color.Transparent
+                            ),
+                            center = lowerOrbCenter,
+                            radius = lowerOrbRadius
+                        )
+                    } else null
+
+                    onDrawBehind {
+                        drawCircle(brush = topBrush, radius = topOrbRadius, center = topOrbCenter)
+                        drawCircle(brush = midBrush, radius = midOrbRadius, center = midOrbCenter)
+                        if (lowerBrush != null) {
+                            drawCircle(brush = lowerBrush, radius = lowerOrbRadius, center = lowerOrbCenter)
+                        }
+                    }
+                }
+        )
         content()
     }
 }

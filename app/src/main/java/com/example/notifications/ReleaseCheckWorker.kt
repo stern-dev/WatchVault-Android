@@ -45,17 +45,23 @@ class ReleaseCheckWorker(
         if (!tmdbService.isApiKeyConfigured()) return Result.success()
 
         val syncedPrefs = mediaRepo.fetchSyncedPreferencesOnce(uid)
-        val waitingItems = items.filter { it.bucket == MediaBucket.WAITING.value }
+        val releaseCheckTargets = items.filter { item ->
+            item.bucket == MediaBucket.WAITING.value ||
+                (item.bucket == MediaBucket.WATCHING.value && item.isReturningTvSeries())
+        }
 
-        if (syncedPrefs.autoCheckReleases && waitingItems.isNotEmpty()) {
-            for (item in waitingItems) {
+        if (syncedPrefs.autoCheckReleases && releaseCheckTargets.isNotEmpty()) {
+            for (item in releaseCheckTargets) {
                 val details = tmdbService.fetchFullDetails(
                     tmdbId = item.tmdbId,
                     mediaType = item.mediaType,
                     includeSpecials = syncedPrefs.includeSpecials
                 ).getOrNull() ?: continue
 
-                val hasNew = if (item.mediaType == "tv") {
+                val isWaitingBucket = item.bucket == MediaBucket.WAITING.value
+                val hasNew = if (!isWaitingBucket) {
+                    false
+                } else if (item.mediaType == "tv") {
                     val highestKnownSeason = item.regularSeasons().maxOfOrNull { it.seasonNumber }
                         ?: item.totalSeasons
                     val highestRemoteSeason = details.seasonsMap
@@ -80,7 +86,7 @@ class ReleaseCheckWorker(
                     collectionName = details.collectionName,
                     sequelInfo = details.sequelInfo,
                     nextReleaseDate = details.nextReleaseDate,
-                    hasNewUpdate = item.hasNewUpdate || hasNew,
+                    hasNewUpdate = if (isWaitingBucket) (item.hasNewUpdate || hasNew) else item.hasNewUpdate,
                     runtimeMinutes = details.runtimeMinutes
                 )
             }

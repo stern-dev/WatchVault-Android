@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,8 +66,10 @@ import com.example.ui.theme.VaultSurfaceElevated
 import com.example.ui.theme.VaultTextMuted
 import com.example.ui.theme.VaultTextPrimary
 import com.example.ui.theme.VaultTextSecondary
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 private tailrec fun Context?.findFragmentActivity(): FragmentActivity? = when (this) {
@@ -125,7 +128,7 @@ fun PinLockScreen(
     onUnlocked: () -> Unit
 ) {
     val context = LocalContext.current
-    val biometricAvailable = remember(context) { canAuthenticateBiometric(context) }
+    var biometricAvailable by remember(context) { mutableStateOf(false) }
     val showBiometric = biometricEnabled && biometricAvailable
 
     var enteredPin by remember { mutableStateOf("") }
@@ -144,8 +147,12 @@ fun PinLockScreen(
         )
     }
 
-    LaunchedEffect(showBiometric) {
-        if (showBiometric) {
+    LaunchedEffect(context, biometricEnabled) {
+        val available = withContext(Dispatchers.Default) { canAuthenticateBiometric(context) }
+        biometricAvailable = available
+        if (biometricEnabled && available) {
+            withFrameNanos { }
+            delay(120)
             triggerBiometric()
         }
     }
