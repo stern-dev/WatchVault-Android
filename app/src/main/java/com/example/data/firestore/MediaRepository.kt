@@ -15,6 +15,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.firestoreSettings
 import com.google.firebase.firestore.persistentCacheSettings
 import com.google.firebase.firestore.snapshots
@@ -74,17 +75,27 @@ class MediaRepository(
 
     fun docIdFor(mediaType: String, tmdbId: Long): String = "${mediaType}_$tmdbId"
 
-    fun observeMediaItems(userId: String): Flow<List<MediaItem>> = flow {
+    data class MediaItemsSnapshot(
+        val items: List<MediaItem>,
+        val isFromCache: Boolean,
+        val hasPendingWrites: Boolean
+    )
+
+    fun observeMediaItemsWithMetadata(userId: String): Flow<MediaItemsSnapshot> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Signed-in user changed; refusing cross-user query." }
         val path = "users/$uid/media_items"
         emitAll(
             itemsCollection(uid)
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        MediaItem::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    MediaItemsSnapshot(
+                        items = snapshot.toObjects(
+                            MediaItem::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ),
+                        isFromCache = snapshot.metadata.isFromCache,
+                        hasPendingWrites = snapshot.metadata.hasPendingWrites()
                     )
                 }
                 .catch { error ->
@@ -100,6 +111,9 @@ class MediaRepository(
                 }
         )
     }
+
+    fun observeMediaItems(userId: String): Flow<List<MediaItem>> =
+        observeMediaItemsWithMetadata(userId).map { it.items }
 
     fun observeSyncedPreferences(userId: String): Flow<SyncedPreferences> = flow {
         val uid = requireUserId()

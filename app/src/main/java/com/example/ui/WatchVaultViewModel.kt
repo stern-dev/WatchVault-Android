@@ -12,6 +12,7 @@ import com.example.data.ai.AiRecommendationService
 import com.example.data.backup.BackupIntegrityException
 import com.example.data.backup.BackupParseOutcome
 import com.example.data.backup.BackupService
+import com.example.data.backup.CloudBackupWorker
 import com.example.data.backup.DriveAuthManager
 import com.example.data.backup.DriveAuthOutcome
 import com.example.data.backup.DriveBackupService
@@ -70,14 +71,25 @@ class WatchVaultViewModel(
     private val driveBackupService: DriveBackupService = DriveBackupService()
 ) : ViewModel() {
 
-    val vaultState: StateFlow<VaultUiState> = mediaRepository.observeMediaItems(currentUserId)
-        .map<List<MediaItem>, VaultUiState> { VaultUiState.Success(it) }
+    private val _firestoreSyncStatus = MutableStateFlow(FirestoreSyncStatus())
+
+    val vaultState: StateFlow<VaultUiState> = mediaRepository.observeMediaItemsWithMetadata(currentUserId)
+        .map<MediaRepository.MediaItemsSnapshot, VaultUiState> { snap ->
+            _firestoreSyncStatus.value = FirestoreSyncStatus(
+                isLoaded = true,
+                isFromCache = snap.isFromCache,
+                hasPendingWrites = snap.hasPendingWrites,
+                hasError = false
+            )
+            VaultUiState.Success(snap.items)
+        }
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
                 .filterIsInstance<FirebaseFirestoreException>()
                 .firstOrNull()
             if (firestoreError == null && error is CancellationException) throw error
             val rootError = firestoreError ?: error
+            _firestoreSyncStatus.value = _firestoreSyncStatus.value.copy(hasError = true, hasPendingWrites = false)
             Log.w(TAG, "Error observing WatchVault items", rootError)
             emit(VaultUiState.Error(rootError.message ?: "Failed to sync WatchVault"))
         }
@@ -160,6 +172,27 @@ class WatchVaultViewModel(
             initialValue = UserPreferencesRepository.DEFAULT_REMINDER_MINUTE
         )
 
+    val dayBeforeReminderEnabled: StateFlow<Boolean> = preferencesRepository.dayBeforeReminderEnabled
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = false
+        )
+
+    val lastSeenWrappedYear: StateFlow<Int?> = preferencesRepository.lastSeenWrappedYear
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = null
+        )
+
+    val preferredWrappedTheme: StateFlow<String> = preferencesRepository.preferredWrappedTheme
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = ""
+        )
+
     val sourceTags: StateFlow<List<String>> = syncedPreferences
         .map { it.sourceTags.ifEmpty { SyncedPreferences.DEFAULT_TAGS } }
         .stateIn(
@@ -216,6 +249,17 @@ class WatchVaultViewModel(
     private val _cloudBackupState = MutableStateFlow(CloudBackupUiState())
     val cloudBackupState: StateFlow<CloudBackupUiState> = _cloudBackupState.asStateFlow()
 
+    val combinedSyncState: StateFlow<CombinedSyncBadgeState> = combine(
+        _firestoreSyncStatus,
+        _cloudBackupState
+    ) { firestore, cloud ->
+        resolveCombinedSyncStatus(firestore, cloud)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = resolveCombinedSyncStatus(FirestoreSyncStatus(), CloudBackupUiState())
+    )
+
     private val _events = MutableSharedFlow<VaultEvent>()
     val events = _events.asSharedFlow()
 
@@ -225,25 +269,64 @@ class WatchVaultViewModel(
     private var cachedDriveToken: String? = null
     private var pendingDriveAction: PendingDriveAction? = null
 
+    private data class QuadBackupConnection(
+        val connected: Boolean,
+        val lastMillis: Long?,
+        val autoEnabled: Boolean,
+        val lastStatus: String
+    )
+
+    private data class QuadBackupPolicy(
+        val retentionLimit: Int,
+        val defaultEncrypt: Boolean,
+        val allowUnencryptedAuto: Boolean,
+        val passphraseHint: String
+    )
+
     private sealed interface PendingDriveAction {
         data object ConnectAndList : PendingDriveAction
-        data class UploadBackup(val includePlaylistsAndTags: Boolean, val passphrase: String?) : PendingDriveAction
+        data object UploadAndRefresh : PendingDriveAction
+        data class UploadBackup(
+            val includePlaylistsAndTags: Boolean,
+            val passphrase: String?,
+            val passphraseHint: String?
+        ) : PendingDriveAction
         data class DownloadAndRestore(val snapshot: DriveSnapshotSummary) : PendingDriveAction
         data class DeleteSnapshot(val snapshot: DriveSnapshotSummary) : PendingDriveAction
+        data object PruneOldSnapshots : PendingDriveAction
     }
 
     init {
         viewModelScope.launch {
-            combine(
+            val connectionFlow = combine(
                 preferencesRepository.driveBackupConnected,
-                preferencesRepository.lastCloudBackupMillis
-            ) { connected, lastMillis -> connected to lastMillis }
-                .collect { (connected, lastMillis) ->
+                preferencesRepository.lastCloudBackupMillis,
+                preferencesRepository.autoCloudBackupEnabled,
+                preferencesRepository.lastAutoBackupStatus
+            ) { connected, lastMillis, autoEnabled, lastStatus ->
+                QuadBackupConnection(connected, lastMillis, autoEnabled, lastStatus)
+            }
+            val policyFlow = combine(
+                preferencesRepository.backupRetentionLimit,
+                preferencesRepository.defaultEncryptBackups,
+                preferencesRepository.allowUnencryptedAutoBackup,
+                preferencesRepository.backupPassphraseHint
+            ) { limit, defaultEnc, allowUnencAuto, hint ->
+                QuadBackupPolicy(limit, defaultEnc, allowUnencAuto, hint)
+            }
+            combine(connectionFlow, policyFlow) { conn, policy -> conn to policy }
+                .collect { (conn, policy) ->
                     _cloudBackupState.value = _cloudBackupState.value.copy(
-                        isDriveConnected = connected,
-                        lastCloudBackupMillis = lastMillis
+                        isDriveConnected = conn.connected,
+                        lastCloudBackupMillis = conn.lastMillis,
+                        autoSyncEnabled = conn.autoEnabled,
+                        lastAutoBackupStatus = conn.lastStatus,
+                        retentionLimit = policy.retentionLimit,
+                        defaultEncryptEnabled = policy.defaultEncrypt,
+                        allowUnencryptedAutoBackup = policy.allowUnencryptedAuto,
+                        passphraseHint = policy.passphraseHint
                     )
-                    if (connected && _cloudBackupState.value.snapshots.isEmpty() && !_cloudBackupState.value.isSyncingDrive) {
+                    if (conn.connected && _cloudBackupState.value.snapshots.isEmpty() && !_cloudBackupState.value.isSyncingDrive) {
                         refreshDriveSnapshots(promptConsentIfNeeded = false)
                     }
                 }
@@ -266,7 +349,8 @@ class WatchVaultViewModel(
                                 context = preferencesRepository.appContext,
                                 items = itemsSnapshot,
                                 reminderHour = reminderHour.value,
-                                reminderMinute = reminderMinute.value
+                                reminderMinute = reminderMinute.value,
+                                dayBeforeEnabled = dayBeforeReminderEnabled.value
                             )
                             if (shouldScheduleWork) {
                                 ReleaseCheckWorker.schedulePeriodic(preferencesRepository.appContext)
@@ -995,17 +1079,20 @@ class WatchVaultViewModel(
                         ReleaseNotificationHelper.ensureChannel(appCtx)
                         val hour = reminderHour.value
                         val minute = reminderMinute.value
+                        val dayBefore = dayBeforeReminderEnabled.value
                         val scheduled = AirDateReminderScheduler.scheduleForItem(
                             context = appCtx,
                             item = item.copy(airDateReminderEnabled = true),
                             reminderHour = hour,
                             reminderMinute = minute,
+                            dayBeforeEnabled = dayBefore,
                             triggerIfDueOrPast = true
                         )
                         val timeLabel = ReleaseNotificationHelper.formatTimeLabel(hour, minute)
                         val datePart = item.nextReleaseDate?.takeIf { it.length >= 10 }?.take(10)
+                        val stageSuffix = if (dayBefore) " (plus 1-day-before alert)" else ""
                         val msg = if (scheduled && datePart != null) {
-                            "Reminder set for ${item.title} on $datePart at $timeLabel"
+                            "Reminder set for ${item.title} on $datePart at $timeLabel$stageSuffix"
                         } else {
                             "Reminder armed for ${item.title} — will notify when TMDB sets a date"
                         }
@@ -1031,10 +1118,86 @@ class WatchVaultViewModel(
                 context = preferencesRepository.appContext,
                 items = currentItems(),
                 reminderHour = cleanHour,
-                reminderMinute = cleanMinute
+                reminderMinute = cleanMinute,
+                dayBeforeEnabled = dayBeforeReminderEnabled.value
             )
             val label = ReleaseNotificationHelper.formatTimeLabel(cleanHour, cleanMinute)
             _events.emit(VaultEvent.Message("Air-day alerts scheduled for $label"))
+        }
+    }
+
+    fun setDayBeforeReminderEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setDayBeforeReminderEnabled(enabled)
+            AirDateReminderScheduler.reconcileAll(
+                context = preferencesRepository.appContext,
+                items = currentItems(),
+                reminderHour = reminderHour.value,
+                reminderMinute = reminderMinute.value,
+                dayBeforeEnabled = enabled
+            )
+            val msg = if (enabled) {
+                "1-day-before alerts enabled for all armed shows"
+            } else {
+                "1-day-before alerts turned off (air-day alerts kept)"
+            }
+            _events.emit(VaultEvent.Message(msg))
+        }
+    }
+
+    fun bulkArmRemindersForDatedItems(candidates: List<MediaItem>) {
+        val today = AirDateReminderScheduler.todayIso()
+        val toArm = candidates.filter { item ->
+            !item.airDateReminderEnabled &&
+                item.bucket != MediaBucket.WATCHED.value &&
+                item.nextReleaseDate?.takeIf { it.length >= 10 }?.take(10)?.let { it >= today } == true
+        }
+        if (toArm.isEmpty()) {
+            viewModelScope.launch {
+                _events.emit(VaultEvent.Message("All upcoming dated titles are already armed."))
+            }
+            return
+        }
+        viewModelScope.launch {
+            val appCtx = preferencesRepository.appContext
+            ReleaseNotificationHelper.ensureChannel(appCtx)
+            val hour = reminderHour.value
+            val minute = reminderMinute.value
+            val dayBefore = dayBeforeReminderEnabled.value
+            var armedCount = 0
+            toArm.forEach { item ->
+                mediaRepository.setAirDateReminder(currentUserId, item.id, true)
+                    .onSuccess {
+                        armedCount++
+                        AirDateReminderScheduler.scheduleForItem(
+                            context = appCtx,
+                            item = item.copy(airDateReminderEnabled = true),
+                            reminderHour = hour,
+                            reminderMinute = minute,
+                            dayBeforeEnabled = dayBefore,
+                            triggerIfDueOrPast = true
+                        )
+                    }
+            }
+            val msg = if (armedCount > 0) {
+                val suffix = if (dayBefore) " with 1-day-before alerts" else ""
+                "Armed reminders for $armedCount upcoming title(s)$suffix"
+            } else {
+                "Could not arm reminders right now"
+            }
+            _events.emit(VaultEvent.Message(msg))
+        }
+    }
+
+    fun markWrappedYearSeen(year: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setLastSeenWrappedYear(year)
+        }
+    }
+
+    fun setPreferredWrappedTheme(themeKey: String) {
+        viewModelScope.launch {
+            preferencesRepository.setPreferredWrappedTheme(themeKey)
         }
     }
 
@@ -1554,10 +1717,15 @@ class WatchVaultViewModel(
             val token = cachedDriveToken
             cachedDriveToken = null
             pendingDriveAction = null
+            CloudBackupWorker.cancel(preferencesRepository.appContext)
             DriveAuthManager.clearCachedToken(preferencesRepository.appContext, token)
             preferencesRepository.setDriveBackupConnected(false)
+            preferencesRepository.setAutoCloudBackupEnabled(false)
+            preferencesRepository.setLastAutoBackupStatus("")
             _cloudBackupState.value = _cloudBackupState.value.copy(
                 isDriveConnected = false,
+                autoSyncEnabled = false,
+                lastAutoBackupStatus = "",
                 snapshots = emptyList(),
                 driveError = null
             )
@@ -1565,14 +1733,138 @@ class WatchVaultViewModel(
         }
     }
 
+    fun setAutoCloudBackupEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setAutoCloudBackupEnabled(enabled)
+            val appCtx = preferencesRepository.appContext
+            if (enabled) {
+                if (!_cloudBackupState.value.isDriveConnected) {
+                    _events.emit(VaultEvent.Message("Connect Google Drive to start daily Wi-Fi backups"))
+                    return@launch
+                }
+                CloudBackupWorker.scheduleDailyWifi(appCtx)
+                val state = _cloudBackupState.value
+                if (!BackupService.canRunUnattendedAutoBackup(true, state.defaultEncryptEnabled, state.allowUnencryptedAutoBackup)) {
+                    preferencesRepository.setLastAutoBackupStatus(CloudBackupWorker.STATUS_PAUSED_ENCRYPTION)
+                    _events.emit(VaultEvent.Message("Daily backup paused while default encryption requires a passphrase"))
+                } else {
+                    preferencesRepository.setLastAutoBackupStatus("Daily Wi-Fi backup scheduled (every 24h)")
+                    _events.emit(VaultEvent.Message("Daily Wi-Fi cloud backup enabled"))
+                }
+            } else {
+                CloudBackupWorker.cancel(appCtx)
+                preferencesRepository.setLastAutoBackupStatus("Daily auto-backup turned off")
+                _events.emit(VaultEvent.Message("Daily cloud backup paused"))
+            }
+        }
+    }
+
+    fun setBackupRetentionLimit(limit: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setBackupRetentionLimit(limit)
+            val label = if (limit <= 0) "Unlimited" else "Latest $limit snapshots"
+            _events.emit(VaultEvent.Message("Backup retention set to $label"))
+        }
+    }
+
+    fun setDefaultEncryptBackups(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setDefaultEncryptBackups(enabled)
+            if (enabled && _cloudBackupState.value.autoSyncEnabled && !_cloudBackupState.value.allowUnencryptedAutoBackup) {
+                preferencesRepository.setLastAutoBackupStatus(CloudBackupWorker.STATUS_PAUSED_ENCRYPTION)
+            } else if (!enabled && _cloudBackupState.value.autoSyncEnabled && _cloudBackupState.value.lastAutoBackupStatus == CloudBackupWorker.STATUS_PAUSED_ENCRYPTION) {
+                preferencesRepository.setLastAutoBackupStatus("Daily Wi-Fi backup scheduled (every 24h)")
+            }
+        }
+    }
+
+    fun setAllowUnencryptedAutoBackup(allowed: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setAllowUnencryptedAutoBackup(allowed)
+            if (_cloudBackupState.value.autoSyncEnabled) {
+                if (allowed) {
+                    CloudBackupWorker.scheduleDailyWifi(preferencesRepository.appContext)
+                    preferencesRepository.setLastAutoBackupStatus("Daily Wi-Fi backup scheduled (verified JSON)")
+                } else if (_cloudBackupState.value.defaultEncryptEnabled) {
+                    preferencesRepository.setLastAutoBackupStatus(CloudBackupWorker.STATUS_PAUSED_ENCRYPTION)
+                }
+            }
+        }
+    }
+
+    fun setBackupPassphraseHint(hint: String) {
+        viewModelScope.launch {
+            val clean = hint.trim().take(UserPreferencesRepository.MAX_PASSPHRASE_HINT_LENGTH)
+            preferencesRepository.setBackupPassphraseHint(clean)
+            _events.emit(
+                VaultEvent.Message(
+                    if (clean.isEmpty()) "Passphrase hint cleared" else "Passphrase hint saved"
+                )
+            )
+        }
+    }
+
+    fun setBackupHistoryFilter(filter: BackupHistoryFilter) {
+        _cloudBackupState.value = _cloudBackupState.value.copy(historyFilter = filter)
+    }
+
+    fun pruneOldSnapshotsNow() {
+        val currentState = _cloudBackupState.value
+        val toPrune = BackupService.selectSnapshotsToPrune(currentState.snapshots, currentState.retentionLimit)
+        if (toPrune.isEmpty() || currentState.isPruningSnapshots) return
+        viewModelScope.launch {
+            _cloudBackupState.value = _cloudBackupState.value.copy(isPruningSnapshots = true, driveError = null)
+            val token = obtainDriveToken(
+                promptConsentIfNeeded = true,
+                actionOnConsent = PendingDriveAction.PruneOldSnapshots
+            )
+            if (token == null) {
+                _cloudBackupState.value = _cloudBackupState.value.copy(isPruningSnapshots = false)
+                return@launch
+            }
+            val prunedIds = mutableSetOf<String>()
+            var hitAuthError = false
+            for (snap in toPrune) {
+                val res = driveBackupService.deleteSnapshot(token, snap.fileId)
+                res.onSuccess {
+                    prunedIds.add(snap.fileId)
+                }.onFailure { err ->
+                    if (err is DriveUnauthorizedException) {
+                        hitAuthError = true
+                    }
+                }
+                if (hitAuthError) break
+            }
+            if (hitAuthError) {
+                DriveAuthManager.clearCachedToken(preferencesRepository.appContext, token)
+                cachedDriveToken = null
+                _cloudBackupState.value = _cloudBackupState.value.copy(
+                    isPruningSnapshots = false,
+                    driveError = "Google Drive access expired. Reconnect to clean up old snapshots."
+                )
+                return@launch
+            }
+            _cloudBackupState.value = _cloudBackupState.value.copy(
+                isPruningSnapshots = false,
+                snapshots = _cloudBackupState.value.snapshots.filterNot { prunedIds.contains(it.fileId) }
+            )
+            _events.emit(VaultEvent.Message("Cleaned up ${prunedIds.size} older snapshot(s)"))
+        }
+    }
+
     fun exportBackupWithOptions(
         destination: BackupExportDestination,
         includePlaylistsAndTags: Boolean,
-        passphrase: String?
+        passphrase: String?,
+        passphraseHint: String? = null
     ) {
         viewModelScope.launch {
             val items = currentItems()
             val prefs = syncedPreferences.value
+            val effectiveHint = (passphraseHint ?: _cloudBackupState.value.passphraseHint)
+                .trim()
+                .take(UserPreferencesRepository.MAX_PASSPHRASE_HINT_LENGTH)
+                .takeIf { it.isNotEmpty() && !passphrase.isNullOrEmpty() }
             val bundle = WatchVaultBackupBundle(
                 items = items,
                 sourceTags = if (includePlaylistsAndTags) {
@@ -1592,18 +1884,18 @@ class WatchVaultViewModel(
                     )
                     val token = obtainDriveToken(
                         promptConsentIfNeeded = true,
-                        actionOnConsent = PendingDriveAction.UploadBackup(includePlaylistsAndTags, passphrase)
+                        actionOnConsent = PendingDriveAction.UploadBackup(includePlaylistsAndTags, passphrase, effectiveHint)
                     )
                     if (token == null) {
                         _cloudBackupState.value = _cloudBackupState.value.copy(isUploadingToDrive = false)
                         return@launch
                     }
-                    performDriveUpload(token, bundle, includePlaylistsAndTags, passphrase)
+                    performDriveUpload(token, bundle, includePlaylistsAndTags, passphrase, effectiveHint)
                 }
                 BackupExportDestination.SAVE_FILE, BackupExportDestination.SHARE -> {
                     _cloudBackupState.value = _cloudBackupState.value.copy(isExportingFile = true)
                     val artifact = withContext(Dispatchers.Default) {
-                        BackupService.serializeSecureBundle(bundle, passphrase)
+                        BackupService.serializeSecureBundle(bundle, passphrase, effectiveHint)
                     }
                     _cloudBackupState.value = _cloudBackupState.value.copy(
                         isExportingFile = false,
@@ -1615,52 +1907,157 @@ class WatchVaultViewModel(
         }
     }
 
+    fun triggerManualCloudSync() {
+        val state = _cloudBackupState.value
+        if (state.isUploadingToDrive || state.isSyncingDrive || state.isPruningSnapshots) return
+
+        viewModelScope.launch {
+            if (!state.isDriveConnected) {
+                val token = obtainDriveToken(
+                    promptConsentIfNeeded = true,
+                    actionOnConsent = PendingDriveAction.UploadAndRefresh
+                )
+                if (token == null) return@launch
+                preferencesRepository.setDriveBackupConnected(true)
+                _cloudBackupState.value = _cloudBackupState.value.copy(isDriveConnected = true, driveError = null)
+            }
+
+            if (_cloudBackupState.value.defaultEncryptEnabled) {
+                _events.emit(VaultEvent.RequestQuickDriveExport)
+                return@launch
+            }
+
+            _cloudBackupState.value = _cloudBackupState.value.copy(
+                isUploadingToDrive = true,
+                isSyncingDrive = true,
+                driveError = null
+            )
+            val token = obtainDriveToken(
+                promptConsentIfNeeded = true,
+                actionOnConsent = PendingDriveAction.UploadAndRefresh
+            )
+            if (token == null) {
+                _cloudBackupState.value = _cloudBackupState.value.copy(
+                    isUploadingToDrive = false,
+                    isSyncingDrive = false
+                )
+                return@launch
+            }
+
+            val prefs = syncedPreferences.value
+            val bundle = WatchVaultBackupBundle(
+                items = currentItems(),
+                sourceTags = prefs.sourceTags.ifEmpty { SyncedPreferences.DEFAULT_TAGS },
+                customPlaylists = prefs.customPlaylists,
+                exportedAtMillis = System.currentTimeMillis()
+            )
+            performDriveUpload(
+                token = token,
+                bundle = bundle,
+                includePlaylistsAndTags = true,
+                passphrase = null,
+                passphraseHint = null,
+                refreshHistoryAfterUpload = true
+            )
+        }
+    }
+
     private suspend fun performDriveUpload(
         token: String,
         bundle: WatchVaultBackupBundle,
         includePlaylistsAndTags: Boolean,
-        passphrase: String?
+        passphrase: String?,
+        passphraseHint: String?,
+        refreshHistoryAfterUpload: Boolean = false
     ) {
         val artifact = withContext(Dispatchers.Default) {
-            BackupService.serializeSecureBundle(bundle, passphrase)
+            BackupService.serializeSecureBundle(bundle, passphrase, passphraseHint)
         }
         driveBackupService.uploadSnapshot(token, artifact)
             .onSuccess { summary ->
                 val now = System.currentTimeMillis()
                 preferencesRepository.setDriveBackupConnected(true)
                 preferencesRepository.setLastCloudBackupMillis(now)
-                val updatedList = (listOf(summary) + _cloudBackupState.value.snapshots)
+
+                val remoteList = if (refreshHistoryAfterUpload) {
+                    driveBackupService.listSnapshots(token).getOrNull() ?: _cloudBackupState.value.snapshots
+                } else {
+                    _cloudBackupState.value.snapshots
+                }
+                val combinedList = (listOf(summary) + remoteList)
                     .distinctBy { it.fileId }
+
+                // Enforce configured snapshot retention limit automatically after upload
+                val limit = _cloudBackupState.value.retentionLimit
+                val prunedIds = mutableSetOf<String>()
+                if (limit > 0) {
+                    val toDelete = BackupService.selectSnapshotsToPrune(combinedList, limit)
+                    for (old in toDelete) {
+                        if (driveBackupService.deleteSnapshot(token, old.fileId).isSuccess) {
+                            prunedIds.add(old.fileId)
+                        }
+                    }
+                }
+                val updatedList = combinedList.filterNot { prunedIds.contains(it.fileId) }
+                if (_cloudBackupState.value.autoSyncEnabled) {
+                    CloudBackupWorker.scheduleDailyWifi(preferencesRepository.appContext)
+                }
                 _cloudBackupState.value = _cloudBackupState.value.copy(
                     isDriveConnected = true,
                     lastCloudBackupMillis = now,
                     isUploadingToDrive = false,
+                    isSyncingDrive = false,
                     snapshots = updatedList,
                     driveError = null
                 )
                 val encLabel = if (artifact.encrypted) "encrypted " else ""
+                val pruneNote = if (prunedIds.isNotEmpty()) " • pruned ${prunedIds.size} old" else ""
+                val refreshNote = if (refreshHistoryAfterUpload) " & history refreshed" else ""
                 _events.emit(
-                    VaultEvent.Message("Backed up ${artifact.itemCount} title(s) (${encLabel}SHA-256 verified) to Google Drive")
+                    VaultEvent.Message(
+                        text = "Backed up ${artifact.itemCount} title(s) (${encLabel}SHA-256 verified)$refreshNote$pruneNote",
+                        actionLabel = if (refreshHistoryAfterUpload) "History" else null,
+                        openCloudBackupOnAction = refreshHistoryAfterUpload
+                    )
                 )
             }
             .onFailure { err ->
                 if (err is DriveUnauthorizedException) {
                     DriveAuthManager.clearCachedToken(preferencesRepository.appContext, token)
                     cachedDriveToken = null
+                    val retryAction = if (refreshHistoryAfterUpload) {
+                        PendingDriveAction.UploadAndRefresh
+                    } else {
+                        PendingDriveAction.UploadBackup(includePlaylistsAndTags, passphrase, passphraseHint)
+                    }
                     val retryToken = obtainDriveToken(
                         promptConsentIfNeeded = true,
-                        actionOnConsent = PendingDriveAction.UploadBackup(includePlaylistsAndTags, passphrase)
+                        actionOnConsent = retryAction
                     )
                     if (retryToken != null) {
-                        performDriveUpload(retryToken, bundle, includePlaylistsAndTags, passphrase)
+                        performDriveUpload(
+                            retryToken,
+                            bundle,
+                            includePlaylistsAndTags,
+                            passphrase,
+                            passphraseHint,
+                            refreshHistoryAfterUpload
+                        )
                         return
                     }
                 }
                 _cloudBackupState.value = _cloudBackupState.value.copy(
                     isUploadingToDrive = false,
+                    isSyncingDrive = false,
                     driveError = err.localizedMessage ?: "Failed to upload backup to Google Drive"
                 )
-                _events.emit(VaultEvent.Message(err.localizedMessage ?: "Google Drive upload failed"))
+                _events.emit(
+                    VaultEvent.Message(
+                        text = err.localizedMessage ?: "Google Drive upload failed",
+                        actionLabel = "Manage",
+                        openCloudBackupOnAction = true
+                    )
+                )
             }
     }
 
@@ -1766,14 +2163,22 @@ class WatchVaultViewModel(
                     driveError = null
                 )
                 when (action) {
-                    is PendingDriveAction.ConnectAndList, null -> refreshDriveSnapshots(promptConsentIfNeeded = false)
+                    is PendingDriveAction.ConnectAndList, null -> {
+                        refreshDriveSnapshots(promptConsentIfNeeded = false)
+                        if (_cloudBackupState.value.autoSyncEnabled) {
+                            CloudBackupWorker.scheduleDailyWifi(preferencesRepository.appContext)
+                        }
+                    }
+                    is PendingDriveAction.UploadAndRefresh -> triggerManualCloudSync()
                     is PendingDriveAction.UploadBackup -> exportBackupWithOptions(
                         destination = BackupExportDestination.DRIVE,
                         includePlaylistsAndTags = action.includePlaylistsAndTags,
-                        passphrase = action.passphrase
+                        passphrase = action.passphrase,
+                        passphraseHint = action.passphraseHint
                     )
                     is PendingDriveAction.DownloadAndRestore -> restoreFromDriveSnapshot(action.snapshot)
                     is PendingDriveAction.DeleteSnapshot -> deleteDriveSnapshot(action.snapshot)
+                    is PendingDriveAction.PruneOldSnapshots -> pruneOldSnapshotsNow()
                 }
             }
         }.onFailure { err ->
@@ -1925,7 +2330,8 @@ class WatchVaultViewModel(
                     context = appCtx,
                     items = refreshed,
                     reminderHour = reminderHour.value,
-                    reminderMinute = reminderMinute.value
+                    reminderMinute = reminderMinute.value,
+                    dayBeforeEnabled = dayBeforeReminderEnabled.value
                 )
                 WidgetSnapshotStore.syncFromItemsAndRefresh(appCtx, refreshed)
                 _cloudBackupState.value = _cloudBackupState.value.copy(pendingRestorePreview = null)

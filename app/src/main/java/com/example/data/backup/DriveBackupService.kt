@@ -64,7 +64,7 @@ interface DriveApi {
         @Query("spaces") spaces: String = "appDataFolder",
         @Query("q") query: String = "trashed = false",
         @Query("orderBy") orderBy: String = "modifiedTime desc",
-        @Query("pageSize") pageSize: Int = 25,
+        @Query("pageSize") pageSize: Int = 100,
         @Query("fields") fields: String = "files(id,name,modifiedTime,size,appProperties)"
     ): Response<DriveFileListResponse>
 

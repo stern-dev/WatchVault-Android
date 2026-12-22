@@ -73,7 +73,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.backup.WrappedAnalytics
 import com.example.data.backup.WrappedCardSharer
+import com.example.data.backup.WrappedCardTheme
 import com.example.data.backup.WrappedSummaryData
 import com.example.model.MediaBucket
 import com.example.model.MediaCategory
@@ -139,6 +141,9 @@ private val GenreChartPalette = listOf(
 @Composable
 fun VaultStatsSheet(
     items: List<MediaItem>,
+    selectedWrappedTheme: WrappedCardTheme = WrappedCardTheme.MIDNIGHT_CINEMA,
+    onSelectWrappedTheme: (WrappedCardTheme) -> Unit = {},
+    onPlayWrappedStory: ((Int) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -152,9 +157,10 @@ fun VaultStatsSheet(
     }
     var showWrappedPreview by remember { mutableStateOf(false) }
 
-    val wrappedSummary = remember(items, selectedRecapYear) {
-        WrappedCardSharer.buildSummaryForYear(items, selectedRecapYear)
+    val wrappedReport = remember(items, selectedRecapYear) {
+        WrappedAnalytics.buildRichReportForYear(items, selectedRecapYear)
     }
+    val wrappedSummary = wrappedReport.summary
 
     val watchedCount = remember(items) {
         items.count { it.bucket == MediaBucket.WATCHED.value }
@@ -164,6 +170,9 @@ fun VaultStatsSheet(
             StatsScope.WATCHED -> items.filter { it.bucket == MediaBucket.WATCHED.value }
             StatsScope.ALL_VAULT -> items
         }
+    }
+    val viewingHabits = remember(items, scopedItems) {
+        computeViewingHabits(allItems = items, scopedItems = scopedItems)
     }
 
     val stats = remember(items, scopedItems) {
@@ -457,16 +466,39 @@ fun VaultStatsSheet(
                 }
             }
 
+            // Viewing Habits Strip & Interactive 12-Month Watch Rate Chart
+            FrostedHairlineDivider()
+            ViewingHabitsStrip(summary = viewingHabits)
+            MonthlyWatchRateCard(summary = viewingHabits)
+
             // Yearly Recap & Shareable Wrapped Card Section
             FrostedHairlineDivider()
             YearlyRecapSection(
                 availableYears = availableYears,
                 selectedYear = selectedRecapYear,
                 summary = wrappedSummary,
+                selectedTheme = selectedWrappedTheme,
+                onSelectTheme = onSelectWrappedTheme,
                 onSelectYear = { selectedRecapYear = it },
+                onPlayWrappedStory = onPlayWrappedStory?.let { launcher ->
+                    { launcher(selectedRecapYear) }
+                },
                 onPreviewCard = { showWrappedPreview = true },
-                onShareImage = { WrappedCardSharer.shareWrappedImage(context, wrappedSummary) },
-                onShareText = { WrappedCardSharer.shareWrappedText(context, wrappedSummary) }
+                onShareImage = {
+                    WrappedCardSharer.shareWrappedImage(
+                        context = context,
+                        data = wrappedSummary,
+                        theme = selectedWrappedTheme,
+                        report = wrappedReport
+                    )
+                },
+                onShareText = {
+                    WrappedCardSharer.shareWrappedText(
+                        context = context,
+                        data = wrappedSummary,
+                        report = wrappedReport
+                    )
+                }
             )
 
             // Genre Breakdown Section (Native Compose Donut + Movie vs TV Bars)
@@ -685,11 +717,20 @@ fun VaultStatsSheet(
             summary = wrappedSummary,
             onShareImage = {
                 showWrappedPreview = false
-                WrappedCardSharer.shareWrappedImage(context, wrappedSummary)
+                WrappedCardSharer.shareWrappedImage(
+                    context = context,
+                    data = wrappedSummary,
+                    theme = selectedWrappedTheme,
+                    report = wrappedReport
+                )
             },
             onShareText = {
                 showWrappedPreview = false
-                WrappedCardSharer.shareWrappedText(context, wrappedSummary)
+                WrappedCardSharer.shareWrappedText(
+                    context = context,
+                    data = wrappedSummary,
+                    report = wrappedReport
+                )
             },
             onDismiss = { showWrappedPreview = false }
         )
@@ -702,7 +743,10 @@ private fun YearlyRecapSection(
     availableYears: List<Int>,
     selectedYear: Int,
     summary: WrappedSummaryData,
+    selectedTheme: WrappedCardTheme,
+    onSelectTheme: (WrappedCardTheme) -> Unit,
     onSelectYear: (Int) -> Unit,
+    onPlayWrappedStory: (() -> Unit)?,
     onPreviewCard: () -> Unit,
     onShareImage: () -> Unit,
     onShareText: () -> Unit
@@ -841,6 +885,37 @@ private fun YearlyRecapSection(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+
+                WrappedThemeSwatchesRow(
+                    selectedTheme = selectedTheme,
+                    onSelectTheme = onSelectTheme
+                )
+
+                if (onPlayWrappedStory != null) {
+                    Button(
+                        onClick = onPlayWrappedStory,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("play_wrapped_story_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(selectedTheme.badgeBg),
+                            contentColor = Color(selectedTheme.badgeText)
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Play ${summary.year} Wrapped Story",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
 
                 Row(

@@ -3,11 +3,9 @@ package com.example.ui.screens
 import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
-import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -36,7 +34,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -71,7 +72,6 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TimePickerDefaults
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,28 +89,24 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.data.backup.BackupService
-import com.example.data.backup.DriveSnapshotSummary
-import com.example.data.firestore.MediaRepository.BackupRestoreMode
 import com.example.data.tmdb.TmdbDiscoveryCatalog
 import com.example.notifications.ReleaseNotificationHelper
-import com.example.ui.BackupExportDestination
 import com.example.ui.CloudBackupUiState
 import com.example.ui.components.AmbientGlassBackdrop
-import com.example.ui.components.CloudBackupVaultCard
-import com.example.ui.components.DeleteSnapshotConfirmDialog
 import com.example.ui.components.FrostedHairlineDivider
 import com.example.ui.components.GlassSurface
-import com.example.ui.components.PassphraseDecryptDialog
-import com.example.ui.components.RestoreDiffPreviewDialog
-import com.example.ui.components.SecureBackupExportDialog
+import com.example.ui.components.SmallMetaPill
+import com.example.ui.components.formatTimestampDisplay
 import com.example.ui.components.frostedBarBrush
 import com.example.ui.components.frostedDialogContainerColor
 import com.example.ui.components.glassSpecularBorder
 import com.example.widget.WatchVaultWidgetReceiver
+import com.example.ui.theme.VaultAmber
 import com.example.ui.theme.VaultBorder
 import com.example.ui.theme.VaultCrimson
+import com.example.ui.theme.VaultEmerald
 import com.example.ui.theme.VaultIndigo
+import com.example.ui.theme.VaultIndigoSoft
 import com.example.ui.theme.VaultSurfaceElevated
 import com.example.ui.theme.VaultTextMuted
 import com.example.ui.theme.VaultTextPrimary
@@ -152,22 +148,8 @@ fun SettingsScreen(
     onToggleBiometric: (Boolean) -> Unit,
     onUpdatePin: (String) -> Unit,
     onLockNow: () -> Unit,
-    onExportWithOptions: (BackupExportDestination, Boolean, String?) -> Unit = { _, _, _ -> },
     cloudBackupState: CloudBackupUiState = CloudBackupUiState(),
-    onConnectGoogleDrive: () -> Unit = {},
-    onRefreshDriveSnapshots: () -> Unit = {},
-    onDisconnectGoogleDrive: () -> Unit = {},
-    onDriveConsentResult: (Int, Intent?) -> Unit = { _, _ -> },
-    onConsumeDriveConsentPrompt: () -> Unit = {},
-    onConsumePendingSaveArtifact: () -> Unit = {},
-    onConsumePendingShareArtifact: () -> Unit = {},
-    onRestoreDriveSnapshot: (DriveSnapshotSummary) -> Unit = {},
-    onDeleteDriveSnapshot: (DriveSnapshotSummary) -> Unit = {},
-    onUnlockEncryptedBackup: (String) -> Unit = {},
-    onDismissEncryptedPrompt: () -> Unit = {},
-    onCommitRestore: (BackupRestoreMode) -> Unit = {},
-    onDismissRestorePreview: () -> Unit = {},
-    onImportJson: (String) -> Unit,
+    onOpenCloudBackupSettings: () -> Unit = {},
     onSignOut: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -182,15 +164,6 @@ fun SettingsScreen(
     var showReminderTimeDialog by remember { mutableStateOf(false) }
     var pendingAirDateTest by remember { mutableStateOf(false) }
     var newTagInput by remember { mutableStateOf("") }
-    var activeExportDestination by remember { mutableStateOf<BackupExportDestination?>(null) }
-    var stagedJsonToSave by remember { mutableStateOf<String?>(null) }
-    var snapshotToDelete by remember { mutableStateOf<DriveSnapshotSummary?>(null) }
-
-    val driveConsentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        onDriveConsentResult(result.resultCode, result.data)
-    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -210,79 +183,6 @@ fun SettingsScreen(
             scope.launch {
                 snackbarHostState.showSnackbar("Notification permission denied. Enable it in Android Settings to receive release alerts.")
             }
-        }
-    }
-
-    val saveFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        val payload = stagedJsonToSave
-        stagedJsonToSave = null
-        if (uri != null && payload != null) {
-            try {
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(payload.toByteArray(Charsets.UTF_8))
-                }
-                scope.launch { snackbarHostState.showSnackbar("Secure backup file saved") }
-            } catch (e: Exception) {
-                scope.launch {
-                    snackbarHostState.showSnackbar(e.localizedMessage ?: "Failed to save backup")
-                }
-            }
-        }
-    }
-
-    val importFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            try {
-                val text = context.contentResolver.openInputStream(uri)?.use { input ->
-                    input.bufferedReader().readText()
-                }.orEmpty()
-                if (text.isNotBlank()) {
-                    onImportJson(text)
-                }
-            } catch (e: Exception) {
-                scope.launch {
-                    snackbarHostState.showSnackbar(e.localizedMessage ?: "Failed to read backup file")
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(cloudBackupState.pendingConsentIntentSender) {
-        val sender = cloudBackupState.pendingConsentIntentSender
-        if (sender != null) {
-            onConsumeDriveConsentPrompt()
-            driveConsentLauncher.launch(IntentSenderRequest.Builder(sender).build())
-        }
-    }
-
-    LaunchedEffect(cloudBackupState.pendingSaveArtifact) {
-        val artifact = cloudBackupState.pendingSaveArtifact
-        if (artifact != null) {
-            stagedJsonToSave = artifact.jsonText
-            onConsumePendingSaveArtifact()
-            val fileName = if (artifact.encrypted) {
-                "watchvault_encrypted_backup.json"
-            } else {
-                "watchvault_backup.json"
-            }
-            saveFileLauncher.launch(fileName)
-        }
-    }
-
-    LaunchedEffect(cloudBackupState.pendingShareArtifact) {
-        val artifact = cloudBackupState.pendingShareArtifact
-        if (artifact != null) {
-            onConsumePendingShareArtifact()
-            val intent = BackupService.writeTempBackupAndShareIntent(
-                context = context,
-                jsonContent = artifact.jsonText,
-                encrypted = artifact.encrypted
-            )
-            context.startActivity(intent)
         }
     }
 
@@ -769,20 +669,83 @@ fun SettingsScreen(
                 }
             }
 
-            // Cloud Backup & Secure JSON
-            CloudBackupVaultCard(
-                itemCount = itemCount,
-                cloudState = cloudBackupState,
-                onConnectDrive = onConnectGoogleDrive,
-                onRefreshSnapshots = onRefreshDriveSnapshots,
-                onDisconnectDrive = onDisconnectGoogleDrive,
-                onOpenExportOptions = { destination -> activeExportDestination = destination },
-                onRestoreSnapshot = onRestoreDriveSnapshot,
-                onRequestDeleteSnapshot = { snap -> snapshotToDelete = snap },
-                onImportLocalFile = {
-                    importFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+            // Cloud Backup & Encryption Entry Point
+            SettingsSectionCard(title = "Cloud Backup & Encryption") {
+                GlassSurface(
+                    onClick = onOpenCloudBackupSettings,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("open_cloud_backup_settings_row"),
+                    shape = RoundedCornerShape(14.dp),
+                    elevated = true
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (cloudBackupState.isDriveConnected) Icons.Filled.CloudDone else Icons.Filled.CloudOff,
+                            contentDescription = null,
+                            tint = when {
+                                cloudBackupState.needsAttention -> VaultAmber
+                                cloudBackupState.isDriveConnected -> VaultEmerald
+                                else -> VaultTextMuted
+                            },
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = if (cloudBackupState.isDriveConnected) {
+                                    "Google Drive Sync & History"
+                                } else {
+                                    "Set Up Google Drive Backup"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = VaultTextPrimary
+                            )
+                            Text(
+                                text = cloudBackupState.lastCloudBackupMillis?.let {
+                                    "Last backup: ${formatTimestampDisplay(it)} • $itemCount titles"
+                                } ?: "Manage sync, backup history, and passphrase encryption",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VaultTextSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                SmallMetaPill(
+                                    text = if (cloudBackupState.autoSyncEnabled) "Daily Wi-Fi" else "Manual",
+                                    tint = if (cloudBackupState.autoSyncEnabled) VaultEmerald else VaultTextSecondary
+                                )
+                                SmallMetaPill(
+                                    text = if (cloudBackupState.defaultEncryptEnabled) "Encrypted Default" else "SHA-256 JSON",
+                                    tint = if (cloudBackupState.defaultEncryptEnabled) VaultIndigoSoft else VaultTextSecondary
+                                )
+                                if (cloudBackupState.isDriveConnected) {
+                                    SmallMetaPill(
+                                        text = "${cloudBackupState.snapshots.size} snapshots",
+                                        tint = VaultTextMuted
+                                    )
+                                }
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.Filled.ChevronRight,
+                            contentDescription = "Open Cloud Backup Settings",
+                            tint = VaultTextSecondary
+                        )
+                    }
                 }
-            )
+            }
 
             // Account
             SettingsSectionCard(title = "Cloud Sync Account") {
@@ -895,48 +858,6 @@ fun SettingsScreen(
                 TextButton(onClick = { showReminderTimeDialog = false }) {
                     Text("Cancel", color = VaultTextSecondary)
                 }
-            }
-        )
-    }
-
-    val pendingExportDest = activeExportDestination
-    if (pendingExportDest != null) {
-        SecureBackupExportDialog(
-            destination = pendingExportDest,
-            onDismiss = { activeExportDestination = null },
-            onConfirmExport = { includePlaylistsAndTags, passphrase ->
-                activeExportDestination = null
-                onExportWithOptions(pendingExportDest, includePlaylistsAndTags, passphrase)
-            }
-        )
-    }
-
-    val pendingEncrypted = cloudBackupState.pendingEncryptedImport
-    if (pendingEncrypted != null) {
-        PassphraseDecryptDialog(
-            pending = pendingEncrypted,
-            onDismiss = onDismissEncryptedPrompt,
-            onDecrypt = onUnlockEncryptedBackup
-        )
-    }
-
-    val pendingPreview = cloudBackupState.pendingRestorePreview
-    if (pendingPreview != null) {
-        RestoreDiffPreviewDialog(
-            preview = pendingPreview,
-            onDismiss = onDismissRestorePreview,
-            onConfirmRestore = onCommitRestore
-        )
-    }
-
-    val deleteTarget = snapshotToDelete
-    if (deleteTarget != null) {
-        DeleteSnapshotConfirmDialog(
-            snapshot = deleteTarget,
-            onDismiss = { snapshotToDelete = null },
-            onConfirm = {
-                snapshotToDelete = null
-                onDeleteDriveSnapshot(deleteTarget)
             }
         )
     }

@@ -123,11 +123,13 @@ class ReleaseCheckWorker(
 
         val reminderHour = prefsRepo.reminderHour.first()
         val reminderMinute = prefsRepo.reminderMinute.first()
+        val dayBeforeEnabled = prefsRepo.dayBeforeReminderEnabled.first()
         AirDateReminderScheduler.reconcileAll(
             context = applicationContext,
             items = refreshedItems,
             reminderHour = reminderHour,
-            reminderMinute = reminderMinute
+            reminderMinute = reminderMinute,
+            dayBeforeEnabled = dayBeforeEnabled
         )
 
         val notificationsEnabled = prefsRepo.releaseNotificationsEnabled.first()

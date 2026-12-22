@@ -371,7 +371,7 @@ fun CloudBackupVaultCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DriveSnapshotRow(
+internal fun DriveSnapshotRow(
     snapshot: DriveSnapshotSummary,
     isDownloading: Boolean,
     isDeleting: Boolean,
@@ -473,7 +473,7 @@ private fun DriveSnapshotRow(
 }
 
 @Composable
-private fun SmallMetaPill(text: String, tint: androidx.compose.ui.graphics.Color) {
+internal fun SmallMetaPill(text: String, tint: androidx.compose.ui.graphics.Color) {
     Surface(
         shape = RoundedCornerShape(6.dp),
         color = tint.copy(alpha = 0.14f)
@@ -490,11 +490,14 @@ private fun SmallMetaPill(text: String, tint: androidx.compose.ui.graphics.Color
 @Composable
 fun SecureBackupExportDialog(
     destination: BackupExportDestination,
+    defaultEncryptEnabled: Boolean = false,
+    defaultPassphraseHint: String = "",
     onDismiss: () -> Unit,
-    onConfirmExport: (includePlaylistsAndTags: Boolean, passphrase: String?) -> Unit
+    onConfirmExport: (includePlaylistsAndTags: Boolean, passphrase: String?, passphraseHint: String?) -> Unit
 ) {
     var includePlaylistsAndTags by remember { mutableStateOf(true) }
-    var encryptWithPassphrase by remember { mutableStateOf(false) }
+    var encryptWithPassphrase by remember(defaultEncryptEnabled) { mutableStateOf(defaultEncryptEnabled) }
+    var passphraseHint by remember(defaultPassphraseHint) { mutableStateOf(defaultPassphraseHint) }
     var passphrase by remember { mutableStateOf("") }
     var confirmPassphrase by remember { mutableStateOf("") }
     var showPassphrase by remember { mutableStateOf(false) }
@@ -631,6 +634,17 @@ fun SecureBackupExportDialog(
                         )
                     }
 
+                    OutlinedTextField(
+                        value = passphraseHint,
+                        onValueChange = { if (it.length <= 120) passphraseHint = it },
+                        label = { Text("Optional Passphrase Hint") },
+                        placeholder = { Text("e.g., Childhood pet + birth year", color = VaultTextMuted) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("export_passphrase_hint_input")
+                    )
+
                     Text(
                         text = "WatchVault never stores or transmits your passphrase. Keep it safe to decrypt this backup later.",
                         style = MaterialTheme.typography.labelSmall,
@@ -644,7 +658,8 @@ fun SecureBackupExportDialog(
                 onClick = {
                     onConfirmExport(
                         includePlaylistsAndTags,
-                        if (encryptWithPassphrase) passphrase else null
+                        if (encryptWithPassphrase) passphrase else null,
+                        if (encryptWithPassphrase) passphraseHint.trim().takeIf { it.isNotEmpty() } else null
                     )
                 },
                 enabled = canConfirm,
@@ -665,11 +680,15 @@ fun SecureBackupExportDialog(
 @Composable
 fun PassphraseDecryptDialog(
     pending: PendingEncryptedImport,
+    fallbackHint: String = "",
     onDismiss: () -> Unit,
     onDecrypt: (String) -> Unit
 ) {
     var passphrase by remember { mutableStateOf("") }
     var showPassphrase by remember { mutableStateOf(false) }
+
+    val visibleHint = pending.meta.passphraseHint?.takeIf { it.isNotBlank() }
+        ?: fallbackHint.trim().takeIf { it.isNotBlank() }
 
     AlertDialog(
         onDismissRequest = { if (!pending.isDecrypting) onDismiss() },
@@ -701,6 +720,24 @@ fun PassphraseDecryptDialog(
                         style = MaterialTheme.typography.bodySmall,
                         color = VaultTextSecondary
                     )
+                }
+
+                if (!visibleHint.isNullOrBlank()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = VaultIndigo.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, VaultIndigo.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = "Hint: $visibleHint",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VaultTextPrimary,
+                            modifier = Modifier
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("decrypt_passphrase_hint_text")
+                        )
+                    }
                 }
 
                 OutlinedTextField(
@@ -1021,7 +1058,7 @@ fun DeleteSnapshotConfirmDialog(
     )
 }
 
-private fun formatTimestampDisplay(millis: Long): String {
+internal fun formatTimestampDisplay(millis: Long): String {
     return SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(millis))
 }
 

@@ -24,6 +24,8 @@ class AirDateReminderWorker(
             ?: return Result.success()
         val scheduledDate = inputData.getString(KEY_SCHEDULED_DATE)?.takeIf { it.length >= 10 }?.take(10)
             ?: return Result.success()
+        val stage = AirDateReminderScheduler.ReminderStage.fromKey(inputData.getString(KEY_STAGE))
+        val isDayBefore = stage == AirDateReminderScheduler.ReminderStage.DAY_BEFORE
         val isTestVerification = inputData.getBoolean(KEY_IS_TEST_VERIFICATION, false)
 
         val user = Firebase.auth.currentUser
@@ -68,20 +70,25 @@ class AirDateReminderWorker(
             return Result.success()
         }
 
-        val alreadyFiredDate = prefsRepo.getLastFiredAirDate(item.id)
+        if (isDayBefore && !prefsRepo.dayBeforeReminderEnabled.first()) {
+            return Result.success()
+        }
+
+        val alreadyFiredDate = prefsRepo.getLastFiredAirDate(item.id, stage.key)
         if (alreadyFiredDate != scheduledDate) {
             val posted = ReleaseNotificationHelper.notifyExactAirDate(
                 context = applicationContext,
                 item = item,
-                airDateIso = scheduledDate
+                airDateIso = scheduledDate,
+                isDayBefore = isDayBefore
             )
             if (posted) {
-                prefsRepo.markAirDateFired(item.id, scheduledDate)
+                prefsRepo.markAirDateFired(item.id, scheduledDate, stage.key)
             }
         }
 
-        // Returning TV auto-follow: look up TMDB's next episode air date and arm it automatically
-        if (item.isReturningTvSeries() && tmdbService.isApiKeyConfigured()) {
+        // Returning TV auto-follow runs on air day: look up TMDB's next episode air date and arm it automatically
+        if (!isDayBefore && item.isReturningTvSeries() && tmdbService.isApiKeyConfigured()) {
             val syncedPrefs = mediaRepo.fetchSyncedPreferencesOnce(uid)
             val details = tmdbService.fetchFullDetails(
                 tmdbId = item.tmdbId,
@@ -119,6 +126,7 @@ class AirDateReminderWorker(
                 if (nextDate != null && nextDate > scheduledDate) {
                     val hour = prefsRepo.reminderHour.first()
                     val minute = prefsRepo.reminderMinute.first()
+                    val dayBeforeEnabled = prefsRepo.dayBeforeReminderEnabled.first()
                     val updatedItem = item.copy(
                         title = details.title,
                         seriesStatus = details.seriesStatus,
@@ -130,6 +138,7 @@ class AirDateReminderWorker(
                         item = updatedItem,
                         reminderHour = hour,
                         reminderMinute = minute,
+                        dayBeforeEnabled = dayBeforeEnabled,
                         triggerIfDueOrPast = false
                     )
                 }
@@ -143,6 +152,7 @@ class AirDateReminderWorker(
         private const val TAG = "AirDateReminderWorker"
         const val KEY_ITEM_ID = "item_id"
         const val KEY_SCHEDULED_DATE = "scheduled_date"
+        const val KEY_STAGE = "reminder_stage"
         const val KEY_REMINDER_HOUR = "reminder_hour"
         const val KEY_REMINDER_MINUTE = "reminder_minute"
         const val KEY_IS_TEST_VERIFICATION = "is_test_verification"

@@ -134,12 +134,14 @@ object ReleaseNotificationHelper {
         context: Context,
         item: MediaItem,
         airDateIso: String,
-        isTest: Boolean = false
+        isTest: Boolean = false,
+        isDayBefore: Boolean = false
     ): Boolean {
         if (!hasNotificationPermission(context)) return false
         ensureChannel(context)
 
-        val notificationId = NOTIFICATION_ID_EXACT_BASE + (item.id.hashCode() and 0x0FFF)
+        val stageOffset = if (isDayBefore) 0x1000 else 0
+        val notificationId = NOTIFICATION_ID_EXACT_BASE + stageOffset + (item.id.hashCode() and 0x0FFF)
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_OPEN_BUCKET, MediaBucket.WAITING.value)
@@ -155,21 +157,27 @@ object ReleaseNotificationHelper {
         )
 
         val titlePrefix = if (isTest) "Test Alert • " else ""
-        val titleText = if (item.mediaType == "tv") {
-            "${titlePrefix}Airing Today: ${item.title}"
-        } else {
-            "${titlePrefix}Releasing Today: ${item.title}"
+        val titleText = when {
+            isDayBefore && item.mediaType == "tv" -> "${titlePrefix}Airing Tomorrow: ${item.title}"
+            isDayBefore -> "${titlePrefix}Releasing Tomorrow: ${item.title}"
+            item.mediaType == "tv" -> "${titlePrefix}Airing Today: ${item.title}"
+            else -> "${titlePrefix}Releasing Today: ${item.title}"
         }
 
         val bodyText = buildString {
             val detail = item.sequelInfo?.takeIf { it.isNotBlank() }
-                ?: if (item.mediaType == "tv") {
-                    "New episode / season drops today ($airDateIso)."
-                } else {
-                    "Upcoming sequel drops today ($airDateIso)."
+                ?: when {
+                    isDayBefore && item.mediaType == "tv" ->
+                        "Heads up — a new episode / season airs tomorrow ($airDateIso)."
+                    isDayBefore ->
+                        "Heads up — upcoming sequel releases tomorrow ($airDateIso)."
+                    item.mediaType == "tv" ->
+                        "New episode / season drops today ($airDateIso)."
+                    else ->
+                        "Upcoming sequel drops today ($airDateIso)."
                 }
             append(detail)
-            if (item.isReturningTvSeries()) {
+            if (!isDayBefore && item.isReturningTvSeries()) {
                 append(" Next TMDB air date will auto-arm afterward.")
             }
             if (isTest) {

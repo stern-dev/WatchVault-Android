@@ -140,9 +140,15 @@ object WrappedCardSharer {
         }
     }
 
-    fun buildShareText(data: WrappedSummaryData): String {
+    fun buildShareText(
+        data: WrappedSummaryData,
+        report: WrappedRichReport? = null
+    ): String {
         val sb = StringBuilder()
         sb.appendLine("WatchVault ${data.year} Wrapped")
+        if (report != null) {
+            sb.appendLine("Persona: ${report.persona.title} (${report.persona.badgeLabel})")
+        }
         sb.appendLine("Total Watch Time: ${data.totalHoursFormatted} (${data.daysEquivalent})")
         sb.appendLine("Titles Tracked: ${data.titlesCount} (${data.moviesCount} movies, ${data.seriesCount} series)")
         if (data.episodesLogged > 0) {
@@ -150,6 +156,16 @@ object WrappedCardSharer {
         }
         if (data.rewatchesCount > 0) {
             sb.appendLine("Rewatches: ${data.rewatchesCount}x")
+        }
+        if (report?.peakMonthLabel != null && report.peakMonthTitles > 0) {
+            sb.appendLine("Peak Month: ${report.peakMonthLabel} (${report.peakMonthTitles} titles)")
+        }
+        if (report != null && report.longestStreakMonths > 1) {
+            sb.appendLine("Longest Streak: ${report.longestStreakMonths} consecutive months")
+        }
+        if (report?.yoyDelta != null) {
+            val pct = WrappedAnalytics.formatYearDeltaPercent(report.yoyDelta.hoursDeltaPercent)
+            sb.appendLine("vs ${report.yoyDelta.priorYear}: $pct watch time (${WrappedAnalytics.formatSignedDelta(report.yoyDelta.titlesDelta, "titles")})")
         }
         if (data.topGenres.isNotEmpty()) {
             val genresLine = data.topGenres.joinToString(", ") { "${it.first} (${it.second})" }
@@ -161,19 +177,28 @@ object WrappedCardSharer {
         return sb.toString().trim()
     }
 
-    fun shareWrappedText(context: Context, data: WrappedSummaryData): Result<Unit> = runCatching {
+    fun shareWrappedText(
+        context: Context,
+        data: WrappedSummaryData,
+        report: WrappedRichReport? = null
+    ): Result<Unit> = runCatching {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, "WatchVault ${data.year} Wrapped")
-            putExtra(Intent.EXTRA_TEXT, buildShareText(data))
+            putExtra(Intent.EXTRA_TEXT, buildShareText(data, report))
         }
         context.startActivity(Intent.createChooser(shareIntent, "Share ${data.year} Wrapped"))
     }
 
-    fun shareWrappedImage(context: Context, data: WrappedSummaryData): Result<Unit> = runCatching {
-        val bitmap = renderWrappedCardBitmap(data)
+    fun shareWrappedImage(
+        context: Context,
+        data: WrappedSummaryData,
+        theme: WrappedCardTheme = WrappedCardTheme.MIDNIGHT_CINEMA,
+        report: WrappedRichReport? = null
+    ): Result<Unit> = runCatching {
+        val bitmap = renderWrappedCardBitmap(data, theme = theme, report = report)
         val dir = File(context.cacheDir, "backups").apply { mkdirs() }
-        val file = File(dir, "watchvault_wrapped_${data.year}.png")
+        val file = File(dir, "watchvault_wrapped_${data.year}_${theme.storageKey}.png")
         FileOutputStream(file).use { out ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
         }
@@ -187,26 +212,30 @@ object WrappedCardSharer {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TEXT, buildShareText(data))
+            putExtra(Intent.EXTRA_TEXT, buildShareText(data, report))
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(shareIntent, "Share WatchVault ${data.year} Wrapped Card"))
     }
 
-    fun renderWrappedCardBitmap(data: WrappedSummaryData): Bitmap {
+    fun renderWrappedCardBitmap(
+        data: WrappedSummaryData,
+        theme: WrappedCardTheme = WrappedCardTheme.MIDNIGHT_CINEMA,
+        report: WrappedRichReport? = null
+    ): Bitmap {
         val width = 1080
         val height = 1350
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
-        // Base cinema gradient background
+        // Base themed cinema gradient background
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, 0f, width.toFloat(), height.toFloat(),
                 intArrayOf(
-                    Color.parseColor("#0B0D14"),
-                    Color.parseColor("#111728"),
-                    Color.parseColor("#090B12")
+                    theme.bgTop.toInt(),
+                    theme.bgMid.toInt(),
+                    theme.bgBottom.toInt()
                 ),
                 floatArrayOf(0f, 0.55f, 1f),
                 Shader.TileMode.CLAMP
@@ -215,35 +244,35 @@ object WrappedCardSharer {
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
 
         // Ambient glow spots
-        val crimsonGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val primaryGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
-                180f, 220f, 520f,
-                intArrayOf(Color.argb(95, 229, 9, 20), Color.TRANSPARENT),
+                180f, 220f, 540f,
+                intArrayOf(theme.glowPrimary.toInt(), Color.TRANSPARENT),
                 null,
                 Shader.TileMode.CLAMP
             )
         }
-        canvas.drawCircle(180f, 220f, 520f, crimsonGlow)
+        canvas.drawCircle(180f, 220f, 540f, primaryGlow)
 
-        val indigoGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val secondaryGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
-                900f, 960f, 560f,
-                intArrayOf(Color.argb(105, 99, 102, 241), Color.TRANSPARENT),
+                900f, 960f, 580f,
+                intArrayOf(theme.glowSecondary.toInt(), Color.TRANSPARENT),
                 null,
                 Shader.TileMode.CLAMP
             )
         }
-        canvas.drawCircle(900f, 960f, 560f, indigoGlow)
+        canvas.drawCircle(900f, 960f, 580f, secondaryGlow)
 
         // Outer glass card frame
         val cardRect = RectF(64f, 64f, width - 64f, height - 64f)
         val cardFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(190, 20, 24, 38)
+            color = theme.cardFill.toInt()
         }
         val cardBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 3f
-            color = Color.argb(70, 255, 255, 255)
+            color = theme.cardBorder.toInt()
         }
         canvas.drawRoundRect(cardRect, 48f, 48f, cardFill)
         canvas.drawRoundRect(cardRect, 48f, 48f, cardBorder)
@@ -261,7 +290,7 @@ object WrappedCardSharer {
 
         val yearLabel = "${data.year} WRAPPED"
         val yearTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+            color = theme.badgeText.toInt()
             textSize = 28f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             letterSpacing = 0.08f
@@ -269,43 +298,64 @@ object WrappedCardSharer {
         val yearWidth = yearTextPaint.measureText(yearLabel)
         val pillRect = RectF(rightX - yearWidth - 52f, 122f, rightX, 182f)
         val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#E50914")
+            color = theme.badgeBg.toInt()
         }
         canvas.drawRoundRect(pillRect, 30f, 30f, pillPaint)
         canvas.drawText(yearLabel, pillRect.left + 26f, 162f, yearTextPaint)
 
         // Hero watch time banner
         val subtitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#9BA3B8")
-            textSize = 30f
+            color = Color.parseColor("#CBD5E1")
+            textSize = 28f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+            letterSpacing = 0.06f
         }
-        canvas.drawText("TOTAL WATCH TIME LOGGED", leftX, 268f, subtitlePaint)
+        canvas.drawText("TOTAL WATCH TIME LOGGED", leftX, 252f, subtitlePaint)
 
         val heroPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 132f
+            textSize = 128f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        canvas.drawText(data.totalHoursFormatted, leftX, 404f, heroPaint)
+        canvas.drawText(data.totalHoursFormatted, leftX, 382f, heroPaint)
 
+        // YoY Delta chip next to hero watch hours when prior year exists
+        val yoy = report?.yoyDelta
+        if (yoy != null) {
+            val deltaLabel = "vs ${yoy.priorYear}: ${WrappedAnalytics.formatYearDeltaPercent(yoy.hoursDeltaPercent)}"
+            val deltaPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = theme.highlightAmber.toInt()
+                textSize = 26f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val dw = deltaPaint.measureText(deltaLabel)
+            val dRect = RectF(rightX - dw - 40f, 326f, rightX, 378f)
+            val dBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(65, 255, 255, 255)
+            }
+            canvas.drawRoundRect(dRect, 26f, 26f, dBg)
+            canvas.drawText(deltaLabel, dRect.left + 20f, dRect.top + 35f, deltaPaint)
+        }
+
+        val personaLabel = report?.persona?.title?.let { " • $it" }.orEmpty()
         val daysPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#A5B4FC")
-            textSize = 34f
+            color = theme.accentSecondary.toInt()
+            textSize = 32f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        canvas.drawText(
-            "${data.daysEquivalent} of screen time • Top vibe: ${data.topCategory}",
-            leftX,
-            458f,
-            daysPaint
-        )
+        val subtitleLine = TextUtils.ellipsize(
+            "${data.daysEquivalent} of screen time$personaLabel",
+            daysPaint,
+            rightX - leftX,
+            TextUtils.TruncateAt.END
+        ).toString()
+        canvas.drawText(subtitleLine, leftX, 434f, daysPaint)
 
         // 2x2 Stat Tiles
         val tileGap = 24f
         val tileW = (rightX - leftX - tileGap) / 2f
-        val tileH = 164f
-        val row1Y = 518f
+        val tileH = 158f
+        val row1Y = 486f
         val row2Y = row1Y + tileH + tileGap
 
         drawStatTile(
@@ -313,45 +363,59 @@ object WrappedCardSharer {
             rect = RectF(leftX, row1Y, leftX + tileW, row1Y + tileH),
             value = data.titlesCount.toString(),
             label = "Titles Watched",
-            accentColor = Color.parseColor("#10B981")
+            accentColor = theme.accentSecondary.toInt(),
+            theme = theme
         )
         drawStatTile(
             canvas = canvas,
             rect = RectF(leftX + tileW + tileGap, row1Y, rightX, row1Y + tileH),
             value = data.episodesLogged.toString(),
             label = "Episodes Logged",
-            accentColor = Color.parseColor("#E50914")
+            accentColor = theme.accentPrimary.toInt(),
+            theme = theme
         )
         drawStatTile(
             canvas = canvas,
             rect = RectF(leftX, row2Y, leftX + tileW, row2Y + tileH),
             value = "${data.moviesCount} / ${data.seriesCount}",
             label = "Movies / Series",
-            accentColor = Color.parseColor("#818CF8")
+            accentColor = Color.WHITE,
+            theme = theme
         )
+        val tile4Val = if (report?.peakMonthLabel != null && report.longestStreakMonths > 1) {
+            "${report.longestStreakMonths} mo"
+        } else {
+            "${data.rewatchesCount}x"
+        }
+        val tile4Lbl = if (report?.peakMonthLabel != null && report.longestStreakMonths > 1) {
+            "Longest Streak"
+        } else {
+            "Total Rewatches"
+        }
         drawStatTile(
             canvas = canvas,
             rect = RectF(leftX + tileW + tileGap, row2Y, rightX, row2Y + tileH),
-            value = "${data.rewatchesCount}x",
-            label = "Total Rewatches",
-            accentColor = Color.parseColor("#F59E0B")
+            value = tile4Val,
+            label = tile4Lbl,
+            accentColor = theme.highlightAmber.toInt(),
+            theme = theme
         )
 
         // Top Genres Bars
-        var cursorY = row2Y + tileH + 74f
+        var cursorY = row2Y + tileH + 66f
         val sectionPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#CBD5E1")
-            textSize = 30f
+            textSize = 28f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             letterSpacing = 0.05f
         }
         canvas.drawText("TOP GENRES", leftX, cursorY, sectionPaint)
-        cursorY += 32f
+        cursorY += 28f
 
         val genreColors = intArrayOf(
-            Color.parseColor("#E50914"),
-            Color.parseColor("#6366F1"),
-            Color.parseColor("#10B981")
+            theme.accentPrimary.toInt(),
+            theme.accentSecondary.toInt(),
+            theme.highlightAmber.toInt()
         )
         val maxGenreCount = (data.topGenres.maxOfOrNull { it.second } ?: 1).coerceAtLeast(1)
 
@@ -379,7 +443,7 @@ object WrappedCardSharer {
 
                 val trackRect = RectF(leftX, cursorY + 46f, rightX, cursorY + 64f)
                 val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.argb(120, 46, 54, 78)
+                    color = Color.argb(95, 255, 255, 255)
                 }
                 canvas.drawRoundRect(trackRect, 9f, 9f, trackPaint)
 
@@ -394,27 +458,27 @@ object WrappedCardSharer {
                     color = genreColors[idx % genreColors.size]
                 }
                 canvas.drawRoundRect(fillRect, 9f, 9f, fillPaint)
-                cursorY += 96f
+                cursorY += 94f
             }
         }
 
         // Favorite Pick Card
         if (!data.topRatedTitle.isNullOrBlank() && data.topRatedStars > 0) {
-            val favTop = (cursorY + 18f).coerceAtMost(height - 260f)
+            val favTop = (cursorY + 14f).coerceAtMost(height - 270f)
             val favRect = RectF(leftX, favTop, rightX, favTop + 124f)
             val favFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(170, 34, 41, 64)
+                color = Color.argb(120, 0, 0, 0)
             }
             val favBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = 2f
-                color = Color.argb(120, 245, 158, 11)
+                color = theme.highlightAmber.toInt()
             }
             canvas.drawRoundRect(favRect, 26f, 26f, favFill)
             canvas.drawRoundRect(favRect, 26f, 26f, favBorder)
 
             val favLabelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#F59E0B")
+                color = theme.highlightAmber.toInt()
                 textSize = 24f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
@@ -440,12 +504,17 @@ object WrappedCardSharer {
         }
 
         // Footer
+        val footerText = if (report?.peakMonthLabel != null) {
+            "Peak: ${report.peakMonthLabel} • Tracked in WatchVault"
+        } else {
+            "Tracked in WatchVault • ${theme.displayName} Edition"
+        }
         val footerPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#7E879E")
+            color = Color.parseColor("#9BA3B8")
             textSize = 24f
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("Tracked in WatchVault", width / 2f, height - 102f, footerPaint)
+        canvas.drawText(footerText, width / 2f, height - 102f, footerPaint)
 
         return bitmap
     }
@@ -455,29 +524,30 @@ object WrappedCardSharer {
         rect: RectF,
         value: String,
         label: String,
-        accentColor: Int
+        accentColor: Int,
+        theme: WrappedCardTheme
     ) {
         val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(175, 29, 35, 56)
+            color = Color.argb(110, 0, 0, 0)
         }
         val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 2f
-            color = Color.argb(55, 255, 255, 255)
+            color = theme.cardBorder.toInt()
         }
         canvas.drawRoundRect(rect, 28f, 28f, fill)
         canvas.drawRoundRect(rect, 28f, 28f, border)
 
         val valuePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = accentColor
-            textSize = 54f
+            textSize = 52f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#CBD5E1")
-            textSize = 26f
+            textSize = 25f
         }
-        canvas.drawText(value, rect.left + 28f, rect.top + 82f, valuePaint)
-        canvas.drawText(label, rect.left + 28f, rect.top + 128f, labelPaint)
+        canvas.drawText(value, rect.left + 28f, rect.top + 78f, valuePaint)
+        canvas.drawText(label, rect.left + 28f, rect.top + 122f, labelPaint)
     }
 }

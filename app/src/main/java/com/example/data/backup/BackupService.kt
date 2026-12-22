@@ -24,7 +24,8 @@ data class EncryptedEnvelopeMeta(
     val exportedAtMillis: Long,
     val itemCountHint: Int?,
     val playlistCountHint: Int?,
-    val checksumShort: String
+    val checksumShort: String,
+    val passphraseHint: String? = null
 )
 
 sealed interface BackupParseOutcome {
@@ -72,9 +73,11 @@ object BackupService {
 
     fun serializeSecureBundle(
         bundle: WatchVaultBackupBundle,
-        passphrase: String?
+        passphrase: String?,
+        passphraseHint: String? = null
     ): BackupExportArtifact {
         val cleanPassphrase = passphrase?.takeIf { it.isNotEmpty() }
+        val cleanHint = passphraseHint?.trim()?.take(120)?.takeIf { it.isNotEmpty() }
         val innerObject = buildPayloadObject(bundle)
         // Compute deterministic canonical JSON string for SHA-256 verification
         val canonicalPayloadText = innerObject.toString()
@@ -98,6 +101,9 @@ object BackupService {
             root.put("salt", encrypted.saltBase64)
             root.put("iv", encrypted.ivBase64)
             root.put("ciphertext", encrypted.ciphertextBase64)
+            if (cleanHint != null) {
+                root.put("passphraseHint", cleanHint)
+            }
             root.put(
                 "summary",
                 JSONObject().apply {
@@ -170,11 +176,13 @@ object BackupService {
         if (isEncrypted) {
             if (passphrase.isNullOrEmpty()) {
                 val summaryObj = root.optJSONObject("summary")
+                val hint = root.optString("passphraseHint", "").trim().take(120).takeIf { it.isNotEmpty() }
                 val meta = EncryptedEnvelopeMeta(
                     exportedAtMillis = exportedAt,
                     itemCountHint = summaryObj?.takeIf { it.has("itemCount") }?.optInt("itemCount"),
                     playlistCountHint = summaryObj?.takeIf { it.has("playlistCount") }?.optInt("playlistCount"),
-                    checksumShort = expectedSha256.take(12)
+                    checksumShort = expectedSha256.take(12),
+                    passphraseHint = hint
                 )
                 return BackupParseOutcome.RequiresPassphrase(meta)
             }
@@ -263,6 +271,32 @@ object BackupService {
     }
 
     private fun itemKey(item: MediaItem): String = "${item.mediaType}_${item.tmdbId}"
+
+    /**
+     * Given a list of Drive snapshots ordered newest-first (matching Drive API orderBy=modifiedTime desc),
+     * returns the older snapshots that exceed [retentionLimit]. A limit of <= 0 means Unlimited.
+     */
+    fun selectSnapshotsToPrune(
+        snapshots: List<DriveSnapshotSummary>,
+        retentionLimit: Int
+    ): List<DriveSnapshotSummary> {
+        if (retentionLimit <= 0 || snapshots.size <= retentionLimit) return emptyList()
+        val sortedNewestFirst = snapshots.sortedByDescending { it.modifiedTimeIso }
+        return sortedNewestFirst.drop(retentionLimit)
+    }
+
+    /**
+     * Pure helper evaluating whether an unattended daily cloud backup is allowed to upload
+     * without storing a raw passphrase on disk.
+     */
+    fun canRunUnattendedAutoBackup(
+        autoSyncEnabled: Boolean,
+        defaultEncryptEnabled: Boolean,
+        allowUnencryptedAuto: Boolean
+    ): Boolean {
+        if (!autoSyncEnabled) return false
+        return !defaultEncryptEnabled || allowUnencryptedAuto
+    }
 
     private fun buildPayloadObject(bundle: WatchVaultBackupBundle): JSONObject {
         val tagsArray = JSONArray()

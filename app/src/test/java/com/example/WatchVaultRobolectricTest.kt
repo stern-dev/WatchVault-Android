@@ -5,17 +5,36 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.backup.BackupIntegrityException
 import com.example.data.backup.BackupParseOutcome
 import com.example.data.backup.BackupService
+import com.example.data.backup.DriveSnapshotSummary
 import com.example.data.backup.InvalidPassphraseException
 import com.example.data.backup.WatchVaultBackupBundle
+import com.example.data.backup.WrappedAnalytics
+import com.example.data.backup.WrappedCardSharer
+import com.example.data.backup.WrappedCardTheme
 import com.example.model.MediaBucket
 import com.example.model.MediaCategory
 import com.example.model.MediaItem
 import com.example.model.SeasonInfo
 import com.example.model.SeasonNote
+import com.example.notifications.AirDateReminderScheduler
 import com.example.notifications.ReleaseNotificationHelper
+import com.example.ui.BackupHistoryFilter
+import com.example.ui.CloudBackupUiState
+import com.example.ui.CombinedSyncStatus
+import com.example.ui.FirestoreSyncStatus
+import com.example.ui.components.ReminderGroup
+import com.example.ui.components.ReminderListFilter
+import com.example.ui.components.buildReminderEntries
+import com.example.ui.components.computeViewingHabits
+import com.example.ui.components.formatCountdownBadge
+import com.example.ui.resolveCombinedSyncStatus
+import com.google.firebase.Timestamp
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -23,6 +42,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -97,7 +117,11 @@ class WatchVaultRobolectricTest {
             exportedAtMillis = 1_750_000_000_000L
         )
 
-        val artifact = BackupService.serializeSecureBundle(bundle, passphrase = "vault-secret-passphrase")
+        val artifact = BackupService.serializeSecureBundle(
+            bundle = bundle,
+            passphrase = "vault-secret-passphrase",
+            passphraseHint = "Favorite sci-fi trilogy"
+        )
         assertTrue(artifact.encrypted)
         assertEquals(12, artifact.checksumShort.length)
         assertFalse(artifact.jsonText.contains("The Matrix"))
@@ -107,6 +131,12 @@ class WatchVaultRobolectricTest {
         val meta = (withoutPassphrase as BackupParseOutcome.RequiresPassphrase).meta
         assertEquals(1, meta.itemCountHint)
         assertEquals(1, meta.playlistCountHint)
+        assertEquals("Favorite sci-fi trilogy", meta.passphraseHint)
+
+        // Blank hint should stay null on unhinted backups
+        val noHintArtifact = BackupService.serializeSecureBundle(bundle, passphrase = "pw", passphraseHint = "   ")
+        val noHintMeta = (BackupService.parseBackup(noHintArtifact.jsonText) as BackupParseOutcome.RequiresPassphrase).meta
+        assertNull(noHintMeta.passphraseHint)
 
         try {
             BackupService.parseBackup(artifact.jsonText, passphrase = "wrong-password")
@@ -135,6 +165,44 @@ class WatchVaultRobolectricTest {
         } catch (_: BackupIntegrityException) {
             // Expected
         }
+    }
+
+    @Test
+    fun `Retention pruning, auto-backup encryption gating, and history filters behave correctly`() {
+        val snapshots = (1..7).map { i ->
+            DriveSnapshotSummary(
+                fileId = "file_$i",
+                fileName = "watchvault_$i.json",
+                modifiedTimeIso = "2026-12-0${i}T12:00:00Z",
+                sizeBytes = 1024L * i,
+                itemCount = i * 5,
+                playlistCount = 1,
+                encrypted = i % 2 == 0,
+                checksumShort = "abc$i"
+            )
+        }
+
+        val pruneKeep5 = BackupService.selectSnapshotsToPrune(snapshots, retentionLimit = 5)
+        assertEquals(listOf("file_2", "file_1"), pruneKeep5.map { it.fileId })
+        assertTrue(BackupService.selectSnapshotsToPrune(snapshots, retentionLimit = 0).isEmpty())
+        assertTrue(BackupService.selectSnapshotsToPrune(snapshots, retentionLimit = 10).isEmpty())
+
+        assertFalse(BackupService.canRunUnattendedAutoBackup(false, false, false))
+        assertFalse(BackupService.canRunUnattendedAutoBackup(true, true, false))
+        assertTrue(BackupService.canRunUnattendedAutoBackup(true, false, false))
+        assertTrue(BackupService.canRunUnattendedAutoBackup(true, true, true))
+
+        val uiState = CloudBackupUiState(
+            isDriveConnected = true,
+            retentionLimit = 5,
+            snapshots = snapshots,
+            historyFilter = BackupHistoryFilter.ENCRYPTED,
+            lastAutoBackupStatus = "Reconnect Google Drive to resume daily Wi-Fi backups."
+        )
+        assertEquals(3, uiState.filteredSnapshots.size)
+        assertEquals(2, uiState.excessSnapshotCount)
+        assertEquals(28_672L, uiState.totalSnapshotSizeBytes)
+        assertTrue(uiState.needsAttention)
     }
 
     @Test
@@ -212,5 +280,368 @@ class WatchVaultRobolectricTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         ReleaseNotificationHelper.ensureChannel(context)
         assertFalse(ReleaseNotificationHelper.formatTimeLabel(9, 0).isBlank())
+    }
+
+    @Test
+    fun `resolveCombinedSyncStatus prioritizes syncing, error, offline cache, synced, and firestore only`() {
+        val liveFirestore = FirestoreSyncStatus(isLoaded = true, isFromCache = false, hasPendingWrites = false, hasError = false)
+        val pendingFirestore = FirestoreSyncStatus(isLoaded = true, isFromCache = false, hasPendingWrites = true, hasError = false)
+        val errorFirestore = FirestoreSyncStatus(isLoaded = true, isFromCache = false, hasPendingWrites = false, hasError = true)
+        val cachedFirestore = FirestoreSyncStatus(isLoaded = true, isFromCache = true, hasPendingWrites = false, hasError = false)
+        val connectedCloud = CloudBackupUiState(isDriveConnected = true)
+        val disconnectedCloud = CloudBackupUiState(isDriveConnected = false)
+        val attentionCloud = CloudBackupUiState(
+            isDriveConnected = true,
+            lastAutoBackupStatus = "Reconnect Google Drive to resume daily Wi-Fi backups."
+        )
+
+        // SYNCING takes highest priority over disconnected/error states
+        assertEquals(
+            CombinedSyncStatus.SYNCING,
+            resolveCombinedSyncStatus(pendingFirestore, disconnectedCloud).status
+        )
+        assertEquals(
+            CombinedSyncStatus.SYNCING,
+            resolveCombinedSyncStatus(errorFirestore, attentionCloud.copy(isUploadingToDrive = true)).status
+        )
+        assertEquals(
+            CombinedSyncStatus.SYNCING,
+            resolveCombinedSyncStatus(liveFirestore, connectedCloud.copy(isSyncingDrive = true)).status
+        )
+        assertEquals(
+            CombinedSyncStatus.SYNCING,
+            resolveCombinedSyncStatus(liveFirestore, connectedCloud.copy(isPruningSnapshots = true)).status
+        )
+
+        // ERROR overrides offline cache and normal connected states
+        assertEquals(
+            CombinedSyncStatus.ERROR,
+            resolveCombinedSyncStatus(errorFirestore, connectedCloud).status
+        )
+        assertEquals(
+            CombinedSyncStatus.ERROR,
+            resolveCombinedSyncStatus(cachedFirestore, attentionCloud).status
+        )
+
+        // OFFLINE_CACHED when loaded from cache without errors/syncing
+        assertEquals(
+            CombinedSyncStatus.OFFLINE_CACHED,
+            resolveCombinedSyncStatus(cachedFirestore, connectedCloud).status
+        )
+
+        // SYNCED when live and Drive connected
+        assertEquals(
+            CombinedSyncStatus.SYNCED,
+            resolveCombinedSyncStatus(liveFirestore, connectedCloud).status
+        )
+
+        // FIRESTORE_ONLY when live and Drive disconnected
+        assertEquals(
+            CombinedSyncStatus.FIRESTORE_ONLY,
+            resolveCombinedSyncStatus(liveFirestore, disconnectedCloud).status
+        )
+    }
+
+    @Test
+    fun `AirDateReminderScheduler dual-alert timing computes eve and air-day windows accurately`() {
+        assertEquals("2026-12-24", AirDateReminderScheduler.dayBeforeIso("2026-12-25"))
+        assertEquals("2026-12-31", AirDateReminderScheduler.dayBeforeIso("2027-01-01"))
+        assertNull(AirDateReminderScheduler.dayBeforeIso("invalid"))
+
+        assertNotEquals(
+            AirDateReminderScheduler.uniqueWorkName("tv_1", AirDateReminderScheduler.ReminderStage.AIR_DAY),
+            AirDateReminderScheduler.uniqueWorkName("tv_1", AirDateReminderScheduler.ReminderStage.DAY_BEFORE)
+        )
+
+        val nowCal = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 22, 10, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val todayIso = "2026-12-22"
+
+        // Future air date (Dec 25) -> both AIR_DAY and DAY_BEFORE return positive delays, eve < air day
+        val eveDelay = AirDateReminderScheduler.computeStageTriggerDelayMillis(
+            airDateIso = "2026-12-25",
+            todayIso = todayIso,
+            nowMillis = nowCal.timeInMillis,
+            hour = 9,
+            minute = 0,
+            stage = AirDateReminderScheduler.ReminderStage.DAY_BEFORE,
+            triggerIfDueOrPast = false
+        )
+        val airDelay = AirDateReminderScheduler.computeStageTriggerDelayMillis(
+            airDateIso = "2026-12-25",
+            todayIso = todayIso,
+            nowMillis = nowCal.timeInMillis,
+            hour = 9,
+            minute = 0,
+            stage = AirDateReminderScheduler.ReminderStage.AIR_DAY,
+            triggerIfDueOrPast = false
+        )
+        assertNotNull(eveDelay)
+        assertNotNull(airDelay)
+        assertTrue(eveDelay!! > 0L)
+        assertTrue(airDelay!! > eveDelay)
+
+        // Airing today after reminder hour -> eve is skipped, air day fires immediately (0L)
+        val todayEve = AirDateReminderScheduler.computeStageTriggerDelayMillis(
+            airDateIso = todayIso,
+            todayIso = todayIso,
+            nowMillis = nowCal.timeInMillis,
+            hour = 9,
+            minute = 0,
+            stage = AirDateReminderScheduler.ReminderStage.DAY_BEFORE,
+            triggerIfDueOrPast = true
+        )
+        val todayAir = AirDateReminderScheduler.computeStageTriggerDelayMillis(
+            airDateIso = todayIso,
+            todayIso = todayIso,
+            nowMillis = nowCal.timeInMillis,
+            hour = 9,
+            minute = 0,
+            stage = AirDateReminderScheduler.ReminderStage.AIR_DAY,
+            triggerIfDueOrPast = true
+        )
+        assertNull(todayEve)
+        assertEquals(0L, todayAir)
+
+        // Past air date during passive reconciliation -> both null
+        assertNull(
+            AirDateReminderScheduler.computeStageTriggerDelayMillis(
+                airDateIso = "2026-12-10",
+                todayIso = todayIso,
+                nowMillis = nowCal.timeInMillis,
+                hour = 9,
+                minute = 0,
+                stage = AirDateReminderScheduler.ReminderStage.AIR_DAY,
+                triggerIfDueOrPast = false
+            )
+        )
+        assertNull(
+            AirDateReminderScheduler.computeStageTriggerDelayMillis(
+                airDateIso = "2026-12-10",
+                todayIso = todayIso,
+                nowMillis = nowCal.timeInMillis,
+                hour = 9,
+                minute = 0,
+                stage = AirDateReminderScheduler.ReminderStage.DAY_BEFORE,
+                triggerIfDueOrPast = false
+            )
+        )
+    }
+
+    @Test
+    fun `buildReminderEntries groups chronologically and filters armed, upcoming, and TBA`() {
+        val today = "2026-12-22"
+        val waiting = listOf(
+            MediaItem(id = "due", title = "Due Today Show", nextReleaseDate = "2026-12-22", airDateReminderEnabled = true),
+            MediaItem(id = "week", title = "This Week Show", nextReleaseDate = "2026-12-26", airDateReminderEnabled = false),
+            MediaItem(id = "month", title = "This Month Movie", nextReleaseDate = "2027-01-10", airDateReminderEnabled = true),
+            MediaItem(id = "later", title = "Later Show", nextReleaseDate = "2027-04-01", airDateReminderEnabled = false),
+            MediaItem(id = "tba", title = "Mystery TBA", nextReleaseDate = null, airDateReminderEnabled = true)
+        )
+        val returning = listOf(
+            MediaItem(id = "ret", title = "Returning Watching", nextReleaseDate = "2026-12-23", airDateReminderEnabled = false)
+        )
+
+        val all = buildReminderEntries(waiting, returning, todayIso = today, filter = ReminderListFilter.ALL)
+        assertEquals(6, all.size)
+        assertEquals(ReminderGroup.TODAY_OR_DUE, all.first { it.item.id == "due" }.group)
+        assertEquals(ReminderGroup.THIS_WEEK, all.first { it.item.id == "ret" }.group)
+        assertTrue(all.first { it.item.id == "ret" }.isReturningWatching)
+        assertFalse(all.first { it.item.id == "due" }.isReturningWatching)
+        assertEquals(ReminderGroup.THIS_MONTH, all.first { it.item.id == "month" }.group)
+        assertEquals(ReminderGroup.LATER, all.first { it.item.id == "later" }.group)
+        assertEquals(ReminderGroup.TBA, all.first { it.item.id == "tba" }.group)
+
+        assertEquals(3, buildReminderEntries(waiting, returning, today, ReminderListFilter.ARMED).size)
+        assertEquals(5, buildReminderEntries(waiting, returning, today, ReminderListFilter.UPCOMING).size)
+        assertEquals(1, buildReminderEntries(waiting, returning, today, ReminderListFilter.TBA).size)
+
+        assertEquals("Today", formatCountdownBadge(0, "2026-12-22"))
+        assertEquals("Tomorrow", formatCountdownBadge(1, "2026-12-23"))
+        assertEquals("In 4d", formatCountdownBadge(4, "2026-12-26"))
+        assertEquals("2d ago", formatCountdownBadge(-2, "2026-12-20"))
+        assertEquals("TBA", formatCountdownBadge(null, null))
+    }
+
+    @Test
+    fun `computeViewingHabits aggregates rolling 12-month counts, hours, peak month, streak, and top genre`() {
+        val nowCal = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 22, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val decTs = Timestamp(Calendar.getInstance().apply { set(2026, Calendar.DECEMBER, 10, 12, 0, 0) }.time)
+        val novTs = Timestamp(Calendar.getInstance().apply { set(2026, Calendar.NOVEMBER, 15, 12, 0, 0) }.time)
+        val oldTs = Timestamp(Calendar.getInstance().apply { set(2024, Calendar.JANUARY, 5, 12, 0, 0) }.time)
+
+        val watchedItems = listOf(
+            MediaItem(
+                id = "m1",
+                title = "Movie One",
+                mediaType = "movie",
+                bucket = MediaBucket.WATCHED.value,
+                genres = listOf("Sci-Fi", "Drama"),
+                runtimeMinutes = 120,
+                completedAt = decTs
+            ),
+            MediaItem(
+                id = "m2",
+                title = "Movie Two",
+                mediaType = "movie",
+                bucket = MediaBucket.WATCHED.value,
+                genres = listOf("Sci-Fi"),
+                runtimeMinutes = 90,
+                completedAt = novTs
+            ),
+            MediaItem(
+                id = "tv1",
+                title = "Series One",
+                mediaType = "tv",
+                bucket = MediaBucket.WATCHED.value,
+                genres = listOf("Drama", "Sci-Fi"),
+                runtimeMinutes = 60,
+                watchedEpisodes = listOf("1:1", "1:2", "1:3"),
+                completedAt = novTs
+            ),
+            MediaItem(
+                id = "m_old",
+                title = "Old Movie",
+                mediaType = "movie",
+                bucket = MediaBucket.WATCHED.value,
+                genres = listOf("Comedy"),
+                runtimeMinutes = 100,
+                completedAt = oldTs
+            )
+        )
+        val allItems = watchedItems + MediaItem(
+            id = "u1",
+            title = "Up Next Show",
+            mediaType = "tv",
+            bucket = MediaBucket.UP_NEXT.value
+        )
+
+        val habits = computeViewingHabits(allItems = allItems, scopedItems = watchedItems, nowMillis = nowCal.timeInMillis)
+        assertEquals(12, habits.monthlyPoints.size)
+        assertEquals("2026-12", habits.monthlyPoints.last().monthKey)
+        assertTrue(habits.monthlyPoints.last().isCurrentMonth)
+
+        val dec = habits.monthlyPoints.first { it.monthKey == "2026-12" }
+        assertEquals(1, dec.movieCount)
+        assertEquals(0, dec.tvCount)
+        assertEquals(120, dec.watchMinutes)
+
+        val nov = habits.monthlyPoints.first { it.monthKey == "2026-11" }
+        assertEquals(1, nov.movieCount)
+        assertEquals(1, nov.tvCount)
+        assertEquals(2, nov.totalTitles)
+        assertEquals(270, nov.watchMinutes) // 90m movie + 3 * 60m episodes
+
+        assertEquals("Nov 2026", habits.peakMonthLabel)
+        assertEquals(2, habits.peakMonthTitles)
+        assertEquals("Sci-Fi", habits.topGenre)
+        assertEquals(80, habits.completionRatePercent) // 4/5 watched
+        assertEquals(2, habits.activeStreakMonths) // Nov + Dec
+        assertEquals(2, habits.monthsWithActivity)
+    }
+
+    @Test
+    fun `WrappedAnalytics resolves auto-popup, personas, binge comparisons, streak, and YoY deltas`() {
+        val ts2026Jan = Timestamp(Calendar.getInstance().apply { set(2026, Calendar.JANUARY, 12, 12, 0, 0) }.time)
+        val ts2026Feb = Timestamp(Calendar.getInstance().apply { set(2026, Calendar.FEBRUARY, 18, 12, 0, 0) }.time)
+        val ts2026Mar = Timestamp(Calendar.getInstance().apply { set(2026, Calendar.MARCH, 9, 12, 0, 0) }.time)
+        val ts2026Mar2 = Timestamp(Calendar.getInstance().apply { set(2026, Calendar.MARCH, 22, 12, 0, 0) }.time)
+        val ts2025Jun = Timestamp(Calendar.getInstance().apply { set(2025, Calendar.JUNE, 15, 12, 0, 0) }.time)
+
+        val items = listOf(
+            MediaItem(
+                id = "y26_1",
+                title = "Dune Odyssey",
+                mediaType = "movie",
+                bucket = MediaBucket.WATCHED.value,
+                genres = listOf("Sci-Fi"),
+                runtimeMinutes = 160,
+                personalRating = 5,
+                rewatchCount = 1,
+                completedAt = ts2026Jan
+            ),
+            MediaItem(
+                id = "y26_2",
+                title = "Stellar Drift",
+                mediaType = "movie",
+                bucket = MediaBucket.WATCHED.value,
+                genres = listOf("Sci-Fi"),
+                runtimeMinutes = 140,
+                personalRating = 4,
+                completedAt = ts2026Feb
+            ),
+            MediaItem(
+                id = "y26_3",
+                title = "Orbit Nine",
+                mediaType = "tv",
+                bucket = MediaBucket.WATCHED.value,
+                genres = listOf("Sci-Fi", "Drama"),
+                runtimeMinutes = 50,
+                watchedEpisodes = listOf("1:1", "1:2", "1:3", "1:4"),
+                personalRating = 5,
+                completedAt = ts2026Mar
+            ),
+            MediaItem(
+                id = "y26_4",
+                title = "Final Frontier",
+                mediaType = "movie",
+                bucket = MediaBucket.WATCHED.value,
+                genres = listOf("Sci-Fi"),
+                runtimeMinutes = 120,
+                personalRating = 4,
+                completedAt = ts2026Mar2
+            ),
+            MediaItem(
+                id = "y25_1",
+                title = "Old Classic",
+                mediaType = "movie",
+                bucket = MediaBucket.WATCHED.value,
+                genres = listOf("Drama"),
+                runtimeMinutes = 100,
+                completedAt = ts2025Jun
+            )
+        )
+
+        // Auto-reveal triggers in December (current year) and January (prior year) when unseen & active
+        val decCal = Calendar.getInstance().apply { set(2026, Calendar.DECEMBER, 20) }
+        val janCal = Calendar.getInstance().apply { set(2027, Calendar.JANUARY, 5) }
+        val juneCal = Calendar.getInstance().apply { set(2026, Calendar.JUNE, 15) }
+
+        assertEquals(2026, WrappedAnalytics.resolveAutoWrappedYear(items, decCal, lastSeenWrappedYear = 2025))
+        assertNull(WrappedAnalytics.resolveAutoWrappedYear(items, decCal, lastSeenWrappedYear = 2026))
+        assertEquals(2026, WrappedAnalytics.resolveAutoWrappedYear(items, janCal, lastSeenWrappedYear = 0))
+        assertNull(WrappedAnalytics.resolveAutoWrappedYear(items, juneCal, lastSeenWrappedYear = 0))
+
+        // Rich report & YoY comparison
+        val report = WrappedAnalytics.buildRichReportForYear(items, 2026)
+        assertEquals(4, report.summary.titlesCount)
+        assertEquals(3, report.longestStreakMonths) // Jan -> Feb -> Mar
+        assertEquals("March 2026", report.peakMonthLabel)
+        assertEquals(2, report.peakMonthTitles)
+        assertEquals("Sci-Fi", report.topGenresFive.first().first)
+        assertEquals("Prestige Curator", report.persona.title) // avg rating 4.5 across 4 rated picks
+        assertTrue(report.bingeComparisons.isNotEmpty())
+        assertEquals(2025, report.yoyDelta?.priorYear)
+        assertEquals(3, report.yoyDelta?.titlesDelta) // 4 vs 1
+        assertTrue((report.yoyDelta?.hoursDeltaPercent ?: 0) > 0)
+
+        // Inaugural year (2025) has null YoY delta
+        val report2025 = WrappedAnalytics.buildRichReportForYear(items, 2025)
+        assertNull(report2025.yoyDelta)
+
+        // Share text includes persona, peak month, streak, and YoY summary
+        val shareText = WrappedCardSharer.buildShareText(report.summary, report)
+        assertTrue(shareText.contains("Prestige Curator"))
+        assertTrue(shareText.contains("March 2026"))
+        assertTrue(shareText.contains("vs 2025"))
+
+        // Theme lookup fallback
+        assertEquals(WrappedCardTheme.SOLAR_GOLD, WrappedCardTheme.fromKey("solar_gold"))
+        assertEquals(WrappedCardTheme.MIDNIGHT_CINEMA, WrappedCardTheme.fromKey("unknown"))
     }
 }

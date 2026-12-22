@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.HourglassEmpty
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,6 +52,7 @@ import com.example.ui.components.ReleaseQuickActionSheet
 import com.example.ui.components.ResetFiltersPrompt
 import com.example.ui.components.VaultFilterSortBar
 import com.example.ui.components.WaitingReleaseCalendarView
+import com.example.ui.components.WaitingRemindersView
 import com.example.ui.components.filterAndSortMediaItems
 import com.example.ui.components.glassSpecularBorder
 import com.example.ui.theme.VaultCrimson
@@ -60,7 +62,8 @@ import com.example.ui.theme.VaultTextPrimary
 
 private enum class WaitingViewMode {
     LIST,
-    CALENDAR
+    CALENDAR,
+    REMINDERS
 }
 
 @Composable
@@ -74,6 +77,7 @@ fun WaitingTab(
     isCheckingReleases: Boolean,
     reminderHour: Int = 9,
     reminderMinute: Int = 0,
+    dayBeforeReminderEnabled: Boolean = false,
     selectedItemIds: Set<String>,
     onToggleSelection: (String) -> Unit,
     onSelectCategory: (MediaCategory?) -> Unit,
@@ -83,6 +87,9 @@ fun WaitingTab(
     onMoveToWatching: (MediaItem) -> Unit,
     onPlusOneEp: (MediaItem) -> Unit = {},
     onToggleAirDateReminder: (MediaItem) -> Unit = {},
+    onSetReminderTime: (Int, Int) -> Unit = { _, _ -> },
+    onToggleDayBeforeReminder: (Boolean) -> Unit = {},
+    onBulkArmReminders: (List<MediaItem>) -> Unit = {},
     onStatusMessage: (String) -> Unit = {},
     onCardClick: (MediaItem) -> Unit,
     onEditDialogClick: (MediaItem) -> Unit,
@@ -97,16 +104,24 @@ fun WaitingTab(
     var viewMode by remember { mutableStateOf(WaitingViewMode.LIST) }
     var quickActionEntry by remember { mutableStateOf<CalendarReleaseEntry?>(null) }
     var pendingReminderItem by remember { mutableStateOf<MediaItem?>(null) }
+    var pendingBulkArmItems by remember { mutableStateOf<List<MediaItem>?>(null) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         val target = pendingReminderItem
+        val bulkTargets = pendingBulkArmItems
         pendingReminderItem = null
-        if (granted && target != null) {
-            onToggleAirDateReminder(target)
-        } else if (!granted && target != null) {
-            onStatusMessage("Notification permission is required for air-day status bar alerts.")
+        pendingBulkArmItems = null
+        if (granted) {
+            if (target != null) {
+                onToggleAirDateReminder(target)
+            }
+            if (!bulkTargets.isNullOrEmpty()) {
+                onBulkArmReminders(bulkTargets)
+            }
+        } else if (target != null || !bulkTargets.isNullOrEmpty()) {
+            onStatusMessage("Notification permission is required for release alerts.")
         }
     }
 
@@ -120,6 +135,17 @@ fun WaitingTab(
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             onToggleAirDateReminder(targetItem)
+        }
+    }
+
+    val handleBulkArm: (List<MediaItem>) -> Unit = { candidates ->
+        if (!ReleaseNotificationHelper.hasNotificationPermission(context) &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        ) {
+            pendingBulkArmItems = candidates
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            onBulkArmReminders(candidates)
         }
     }
 
@@ -199,60 +225,66 @@ fun WaitingTab(
             onSelectSortOption = { sortOption = it }
         )
 
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Button(
-                onClick = { onCheckForReleases(syncTargets) },
-                enabled = !isCheckingReleases && syncTargets.isNotEmpty(),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .testTag("check_releases_button"),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = VaultIndigo,
-                    contentColor = VaultTextPrimary
-                )
-            ) {
-                if (isCheckingReleases) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        color = VaultTextPrimary,
-                        strokeWidth = 2.dp
+            if (viewMode != WaitingViewMode.REMINDERS) {
+                Button(
+                    onClick = { onCheckForReleases(syncTargets) },
+                    enabled = !isCheckingReleases && syncTargets.isNotEmpty(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("check_releases_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = VaultIndigo,
+                        contentColor = VaultTextPrimary
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Checking…", style = MaterialTheme.typography.labelLarge)
-                } else {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Check Releases", style = MaterialTheme.typography.labelLarge)
+                ) {
+                    if (isCheckingReleases) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = VaultTextPrimary,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Checking TMDB Air Dates…", style = MaterialTheme.typography.labelLarge)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Check Releases", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
 
-            // Frosted List | Calendar Toggle
+            // Frosted 3-way List | Calendar | Reminders Toggle
             GlassSurface(
+                modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
                 elevated = true
             ) {
                 Row(
-                    modifier = Modifier.padding(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val isList = viewMode == WaitingViewMode.LIST
                     val isCal = viewMode == WaitingViewMode.CALENDAR
+                    val isRem = viewMode == WaitingViewMode.REMINDERS
                     GlassSurface(
                         onClick = { viewMode = WaitingViewMode.LIST },
                         modifier = Modifier
+                            .weight(1f)
                             .height(48.dp)
                             .testTag("waiting_view_list"),
                         shape = RoundedCornerShape(8.dp),
@@ -261,27 +293,30 @@ fun WaitingTab(
                     ) {
                         Row(
                             modifier = Modifier
-                                .height(48.dp)
-                                .padding(horizontal = 10.dp),
+                                .fillMaxWidth()
+                                .height(48.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.Center
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ViewList,
                                 contentDescription = "List view",
                                 tint = if (isList) VaultTextPrimary else VaultTextMuted,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = "List",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (isList) VaultTextPrimary else VaultTextMuted
+                                color = if (isList) VaultTextPrimary else VaultTextMuted,
+                                maxLines = 1
                             )
                         }
                     }
                     GlassSurface(
                         onClick = { viewMode = WaitingViewMode.CALENDAR },
                         modifier = Modifier
+                            .weight(1f)
                             .height(48.dp)
                             .testTag("waiting_view_calendar"),
                         shape = RoundedCornerShape(8.dp),
@@ -290,21 +325,55 @@ fun WaitingTab(
                     ) {
                         Row(
                             modifier = Modifier
-                                .height(48.dp)
-                                .padding(horizontal = 10.dp),
+                                .fillMaxWidth()
+                                .height(48.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.CalendarMonth,
                                 contentDescription = "Calendar view",
                                 tint = if (isCal) VaultTextPrimary else VaultTextMuted,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = "Calendar",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (isCal) VaultTextPrimary else VaultTextMuted
+                                color = if (isCal) VaultTextPrimary else VaultTextMuted,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    GlassSurface(
+                        onClick = { viewMode = WaitingViewMode.REMINDERS },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("waiting_view_reminders"),
+                        shape = RoundedCornerShape(8.dp),
+                        tintColor = if (isRem) VaultCrimson else null,
+                        borderOverride = if (isRem) glassSpecularBorder(accentGlow = VaultCrimson) else null
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.NotificationsActive,
+                                contentDescription = "Reminders view",
+                                tint = if (isRem) VaultTextPrimary else VaultTextMuted,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Reminders",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isRem) VaultTextPrimary else VaultTextMuted,
+                                maxLines = 1
                             )
                         }
                     }
@@ -317,7 +386,22 @@ fun WaitingTab(
             filteredReturningWatching.isEmpty()
         val showListEmpty = viewMode == WaitingViewMode.LIST && filtered.isEmpty()
 
-        if (showCalendarEmpty || showListEmpty) {
+        if (viewMode == WaitingViewMode.REMINDERS) {
+            WaitingRemindersView(
+                waitingItems = filtered,
+                returningWatchingItems = filteredReturningWatching,
+                reminderHour = reminderHour,
+                reminderMinute = reminderMinute,
+                dayBeforeEnabled = dayBeforeReminderEnabled,
+                isCheckingReleases = isCheckingReleases,
+                onSetReminderTime = onSetReminderTime,
+                onToggleDayBefore = onToggleDayBeforeReminder,
+                onToggleItemReminder = handleReminderToggle,
+                onBulkArmDated = handleBulkArm,
+                onSyncDates = onCheckForReleases,
+                onItemClick = onCardClick
+            )
+        } else if (showCalendarEmpty || showListEmpty) {
             EmptyBucketState(
                 icon = Icons.Filled.HourglassEmpty,
                 title = if (hasActiveFilters) "No Matching Titles" else "No Waiting Titles",

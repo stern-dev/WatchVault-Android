@@ -1,7 +1,14 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,12 +25,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.HourglassTop
@@ -57,6 +67,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
@@ -71,16 +82,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.MediaBucket
 import com.example.model.MediaCategory
 import com.example.model.MediaItem
+import com.example.ui.BackupExportDestination
+import com.example.ui.CombinedSyncBadgeState
+import com.example.ui.CombinedSyncStatus
 import com.example.ui.VaultEvent
 import com.example.ui.VaultUiState
 import com.example.ui.WatchVaultViewModel
@@ -92,13 +112,20 @@ import com.example.ui.components.EpisodePickerSheet
 import com.example.ui.components.FrostedHairlineDivider
 import com.example.ui.components.GlassSurface
 import com.example.ui.components.PlaylistsSheet
+import com.example.ui.components.SecureBackupExportDialog
 import com.example.ui.components.TitleDetailContent
 import com.example.ui.components.TitleDetailSheet
 import com.example.ui.components.TmdbSearchOverlay
+import com.example.data.backup.WrappedAnalytics
+import com.example.data.backup.WrappedCardTheme
 import com.example.ui.components.VaultStatsSheet
+import com.example.ui.components.YearlyWrappedRevealPopup
+import com.example.ui.components.YearlyWrappedStoryDialog
 import com.example.ui.components.frostedBarBrush
 import com.example.ui.components.frostedDialogContainerColor
 import com.example.ui.components.glassSpecularBorder
+import com.example.ui.theme.VaultAmber
+import com.example.ui.theme.VaultBackground
 import com.example.ui.theme.VaultCrimson
 import com.example.ui.theme.VaultEmerald
 import com.example.ui.theme.VaultGlassSpecularStart
@@ -108,6 +135,8 @@ import com.example.ui.theme.VaultTextMuted
 import com.example.ui.theme.VaultTextPrimary
 import com.example.ui.theme.VaultTextSecondary
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.map
 
 @Composable
 fun HomeShell(
@@ -132,10 +161,17 @@ fun HomeShell(
     val releaseNotificationsEnabled by viewModel.releaseNotificationsEnabled.collectAsStateWithLifecycle()
     val reminderHour by viewModel.reminderHour.collectAsStateWithLifecycle()
     val reminderMinute by viewModel.reminderMinute.collectAsStateWithLifecycle()
+    val dayBeforeReminderEnabled by viewModel.dayBeforeReminderEnabled.collectAsStateWithLifecycle()
+    val lastSeenWrappedYear by viewModel.lastSeenWrappedYear.collectAsStateWithLifecycle()
+    val preferredWrappedThemeKey by viewModel.preferredWrappedTheme.collectAsStateWithLifecycle()
+    val selectedWrappedTheme = remember(preferredWrappedThemeKey) {
+        WrappedCardTheme.fromKey(preferredWrappedThemeKey)
+    }
     val isCheckingReleases by viewModel.isCheckingReleases.collectAsStateWithLifecycle()
     val isTestingAirDateReminder by viewModel.isTestingAirDateReminder.collectAsStateWithLifecycle()
     val airDateTestStatus by viewModel.airDateTestStatus.collectAsStateWithLifecycle()
     val cloudBackupState by viewModel.cloudBackupState.collectAsStateWithLifecycle()
+    val combinedSyncState by viewModel.combinedSyncState.collectAsStateWithLifecycle()
     val richDetailState by viewModel.richDetailState.collectAsStateWithLifecycle()
     val aiPicksState by viewModel.aiPicksState.collectAsStateWithLifecycle()
     val selectedItemIds by viewModel.selectedItemIds.collectAsStateWithLifecycle()
@@ -145,7 +181,11 @@ fun HomeShell(
     var selectedPlaylist by remember { mutableStateOf<String?>(null) }
     var isSearchOpen by remember { mutableStateOf(false) }
     var isSettingsOpen by remember { mutableStateOf(false) }
+    var isCloudBackupOpen by remember { mutableStateOf(false) }
+    var showQuickDriveExportDialog by remember { mutableStateOf(false) }
     var isStatsOpen by remember { mutableStateOf(false) }
+    var wrappedStoryYear by remember { mutableStateOf<Int?>(null) }
+    var autoWrappedPopupDismissedThisSession by remember { mutableStateOf(false) }
     var isAiPicksOpen by remember { mutableStateOf(false) }
     var isPlaylistsOpen by remember { mutableStateOf(false) }
     var detailItemId by remember { mutableStateOf<String?>(null) }
@@ -155,17 +195,38 @@ fun HomeShell(
 
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val dashboardDriveConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onDriveConsentIntentResult(result.resultCode, result.data)
+    }
+
+    LaunchedEffect(cloudBackupState.pendingConsentIntentSender, isCloudBackupOpen) {
+        val sender = cloudBackupState.pendingConsentIntentSender
+        if (sender != null && !isCloudBackupOpen) {
+            viewModel.consumePendingConsentPrompt()
+            dashboardDriveConsentLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        }
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
                 is VaultEvent.Message -> {
-                    snackbarHostState.showSnackbar(
+                    val result = snackbarHostState.showSnackbar(
                         message = event.text,
-                        duration = SnackbarDuration.Short
+                        actionLabel = event.actionLabel,
+                        duration = if (event.actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short
                     )
+                    if (result == SnackbarResult.ActionPerformed && event.openCloudBackupOnAction) {
+                        isCloudBackupOpen = true
+                    }
                 }
                 is VaultEvent.SeasonCompleted -> {
                     seasonPromptItem = event.item
+                }
+                is VaultEvent.RequestQuickDriveExport -> {
+                    showQuickDriveExportDialog = true
                 }
             }
         }
@@ -356,7 +417,8 @@ fun HomeShell(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Box(
                             modifier = Modifier
@@ -378,12 +440,16 @@ fun HomeShell(
                             Text(
                                 text = "WatchVault",
                                 style = MaterialTheme.typography.headlineSmall,
-                                color = VaultTextPrimary
+                                color = VaultTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "${allItems.size} tracked • ${watchedItems.size} watched",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = VaultTextMuted
+                                color = VaultTextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -419,6 +485,12 @@ fun HomeShell(
                                 tint = VaultIndigoSoft
                             )
                         }
+                        SyncCloudActionButton(
+                            badgeState = combinedSyncState,
+                            onTapSync = { viewModel.triggerManualCloudSync() },
+                            onLongPressOpenSettings = { isCloudBackupOpen = true },
+                            modifier = Modifier.testTag("cloud_backup_top_button")
+                        )
                         IconButton(
                             onClick = { isSettingsOpen = true },
                             modifier = Modifier.testTag("settings_button")
@@ -685,6 +757,7 @@ fun HomeShell(
                                         isCheckingReleases = isCheckingReleases,
                                         reminderHour = reminderHour,
                                         reminderMinute = reminderMinute,
+                                        dayBeforeReminderEnabled = dayBeforeReminderEnabled,
                                         selectedItemIds = selectedItemIds,
                                         onToggleSelection = viewModel::toggleSelection,
                                         onSelectCategory = { selectedCategory = it },
@@ -696,6 +769,9 @@ fun HomeShell(
                                         },
                                         onPlusOneEp = { viewModel.incrementEpisode(it) },
                                         onToggleAirDateReminder = { viewModel.toggleAirDateReminder(it) },
+                                        onSetReminderTime = viewModel::setReminderTime,
+                                        onToggleDayBeforeReminder = viewModel::setDayBeforeReminderEnabled,
+                                        onBulkArmReminders = viewModel::bulkArmRemindersForDatedItems,
                                         onStatusMessage = viewModel::emitMessage,
                                         onCardClick = openDetailFor,
                                         onEditDialogClick = { editingItem = it },
@@ -996,11 +1072,31 @@ fun HomeShell(
                 isSettingsOpen = false
                 onLockNow()
             },
-            onExportWithOptions = viewModel::exportBackupWithOptions,
             cloudBackupState = cloudBackupState,
+            onOpenCloudBackupSettings = { isCloudBackupOpen = true },
+            onSignOut = {
+                isSettingsOpen = false
+                onSignOut()
+            },
+            onBack = { isSettingsOpen = false }
+        )
+    }
+
+    if (isCloudBackupOpen) {
+        CloudBackupSettingsScreen(
+            itemCount = allItems.size,
+            cloudState = cloudBackupState,
             onConnectGoogleDrive = viewModel::connectGoogleDrive,
             onRefreshDriveSnapshots = { viewModel.refreshDriveSnapshots(promptConsentIfNeeded = true) },
             onDisconnectGoogleDrive = viewModel::disconnectGoogleDrive,
+            onToggleAutoSync = viewModel::setAutoCloudBackupEnabled,
+            onSelectRetentionLimit = viewModel::setBackupRetentionLimit,
+            onPruneOldSnapshots = viewModel::pruneOldSnapshotsNow,
+            onToggleDefaultEncrypt = viewModel::setDefaultEncryptBackups,
+            onToggleAllowUnencryptedAuto = viewModel::setAllowUnencryptedAutoBackup,
+            onSavePassphraseHint = viewModel::setBackupPassphraseHint,
+            onSelectHistoryFilter = viewModel::setBackupHistoryFilter,
+            onExportWithOptions = viewModel::exportBackupWithOptions,
             onDriveConsentResult = viewModel::onDriveConsentIntentResult,
             onConsumeDriveConsentPrompt = viewModel::consumePendingConsentPrompt,
             onConsumePendingSaveArtifact = viewModel::consumePendingSaveArtifact,
@@ -1012,11 +1108,28 @@ fun HomeShell(
             onCommitRestore = viewModel::commitRestore,
             onDismissRestorePreview = viewModel::dismissRestorePreview,
             onImportJson = { raw -> viewModel.beginImportFromJson(raw, sourceLabel = "Imported JSON File") },
-            onSignOut = {
-                isSettingsOpen = false
-                onSignOut()
+            statusMessages = remember(viewModel) {
+                viewModel.events.filterIsInstance<VaultEvent.Message>().map { it.text }
             },
-            onBack = { isSettingsOpen = false }
+            onBack = { isCloudBackupOpen = false }
+        )
+    }
+
+    if (showQuickDriveExportDialog) {
+        SecureBackupExportDialog(
+            destination = BackupExportDestination.DRIVE,
+            defaultEncryptEnabled = cloudBackupState.defaultEncryptEnabled,
+            defaultPassphraseHint = cloudBackupState.passphraseHint,
+            onDismiss = { showQuickDriveExportDialog = false },
+            onConfirmExport = { includePlaylistsAndTags, passphrase, hint ->
+                showQuickDriveExportDialog = false
+                viewModel.exportBackupWithOptions(
+                    destination = BackupExportDestination.DRIVE,
+                    includePlaylistsAndTags = includePlaylistsAndTags,
+                    passphrase = passphrase,
+                    passphraseHint = hint
+                )
+            }
         )
     }
 
@@ -1093,7 +1206,58 @@ fun HomeShell(
     if (isStatsOpen) {
         VaultStatsSheet(
             items = allItems,
+            selectedWrappedTheme = selectedWrappedTheme,
+            onSelectWrappedTheme = { viewModel.setPreferredWrappedTheme(it.storageKey) },
+            onPlayWrappedStory = { year ->
+                isStatsOpen = false
+                wrappedStoryYear = year
+            },
             onDismiss = { isStatsOpen = false }
+        )
+    }
+
+    val autoWrapYear = remember(allItems, lastSeenWrappedYear, autoWrappedPopupDismissedThisSession, vaultState) {
+        val seen = lastSeenWrappedYear
+        if (seen == null || autoWrappedPopupDismissedThisSession || vaultState !is VaultUiState.Success) {
+            null
+        } else {
+            WrappedAnalytics.resolveAutoWrappedYear(
+                items = allItems,
+                lastSeenWrappedYear = seen
+            )
+        }
+    }
+
+    if (autoWrapYear != null && wrappedStoryYear == null && !isSettingsOpen && !isCloudBackupOpen && !isStatsOpen) {
+        val wrapPreviewReport = remember(allItems, autoWrapYear) {
+            WrappedAnalytics.buildRichReportForYear(allItems, autoWrapYear)
+        }
+        YearlyWrappedRevealPopup(
+            year = autoWrapYear,
+            totalHoursFormatted = wrapPreviewReport.summary.totalHoursFormatted,
+            titlesCount = wrapPreviewReport.summary.titlesCount,
+            personaTitle = wrapPreviewReport.persona.title,
+            theme = selectedWrappedTheme,
+            onOpenWrapped = {
+                autoWrappedPopupDismissedThisSession = true
+                viewModel.markWrappedYearSeen(autoWrapYear)
+                wrappedStoryYear = autoWrapYear
+            },
+            onDismiss = {
+                autoWrappedPopupDismissedThisSession = true
+                viewModel.markWrappedYearSeen(autoWrapYear)
+            }
+        )
+    }
+
+    val activeStoryYear = wrappedStoryYear
+    if (activeStoryYear != null) {
+        YearlyWrappedStoryDialog(
+            items = allItems,
+            initialYear = activeStoryYear,
+            selectedTheme = selectedWrappedTheme,
+            onSelectTheme = { viewModel.setPreferredWrappedTheme(it.storageKey) },
+            onDismiss = { wrappedStoryYear = null }
         )
     }
 
@@ -1172,6 +1336,83 @@ private fun EmptySplitDetailPane() {
                     textAlign = TextAlign.Center
                 )
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SyncCloudActionButton(
+    badgeState: CombinedSyncBadgeState,
+    onTapSync: () -> Unit,
+    onLongPressOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+    val targetIconTint = when (badgeState.status) {
+        CombinedSyncStatus.SYNCING -> VaultIndigoSoft
+        CombinedSyncStatus.ERROR -> VaultAmber
+        CombinedSyncStatus.OFFLINE_CACHED -> VaultAmber.copy(alpha = 0.78f)
+        CombinedSyncStatus.SYNCED -> VaultEmerald
+        CombinedSyncStatus.FIRESTORE_ONLY -> VaultTextSecondary
+    }
+    val iconTint by animateColorAsState(targetIconTint, label = "syncIconTint")
+
+    val targetDotColor = when (badgeState.status) {
+        CombinedSyncStatus.SYNCING -> VaultIndigoSoft
+        CombinedSyncStatus.ERROR -> VaultAmber
+        CombinedSyncStatus.OFFLINE_CACHED -> VaultAmber.copy(alpha = 0.85f)
+        CombinedSyncStatus.SYNCED -> VaultEmerald
+        CombinedSyncStatus.FIRESTORE_ONLY -> VaultIndigoSoft
+    }
+    val dotColor by animateColorAsState(targetDotColor, label = "syncDotColor")
+
+    val iconVector = when (badgeState.status) {
+        CombinedSyncStatus.ERROR, CombinedSyncStatus.OFFLINE_CACHED -> Icons.Filled.CloudOff
+        CombinedSyncStatus.SYNCING, CombinedSyncStatus.SYNCED, CombinedSyncStatus.FIRESTORE_ONLY -> Icons.Filled.CloudDone
+    }
+
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .semantics { contentDescription = badgeState.contentDescription }
+            .combinedClickable(
+                role = Role.Button,
+                onClick = onTapSync,
+                onLongClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongPressOpenSettings()
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (badgeState.status == CombinedSyncStatus.SYNCING) {
+            CircularProgressIndicator(
+                modifier = Modifier
+                    .size(32.dp)
+                    .testTag("toolbar_sync_spinner"),
+                color = VaultIndigoSoft,
+                trackColor = VaultIndigoSoft.copy(alpha = 0.2f),
+                strokeWidth = 2.dp
+            )
+        }
+        Icon(
+            imageVector = iconVector,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(if (badgeState.status == CombinedSyncStatus.SYNCING) 18.dp else 22.dp)
+        )
+        if (badgeState.status != CombinedSyncStatus.SYNCING) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 10.dp, end = 9.dp)
+                    .size(9.dp)
+                    .align(Alignment.TopEnd)
+                    .clip(CircleShape)
+                    .background(dotColor)
+                    .border(1.5.dp, VaultBackground, CircleShape)
+            )
         }
     }
 }

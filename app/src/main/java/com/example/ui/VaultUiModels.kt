@@ -22,8 +22,13 @@ sealed interface VaultUiState {
 }
 
 sealed interface VaultEvent {
-    data class Message(val text: String) : VaultEvent
+    data class Message(
+        val text: String,
+        val actionLabel: String? = null,
+        val openCloudBackupOnAction: Boolean = false
+    ) : VaultEvent
     data class SeasonCompleted(val item: MediaItem) : VaultEvent
+    data object RequestQuickDriveExport : VaultEvent
 }
 
 data class SearchUiState(
@@ -77,6 +82,12 @@ enum class BackupExportDestination {
     SHARE
 }
 
+enum class BackupHistoryFilter(val label: String) {
+    ALL("All"),
+    ENCRYPTED("Encrypted"),
+    VERIFIED_JSON("Verified JSON")
+}
+
 data class PendingEncryptedImport(
     val rawJson: String,
     val sourceLabel: String,
@@ -94,9 +105,17 @@ data class PendingRestorePreview(
 data class CloudBackupUiState(
     val isDriveConnected: Boolean = false,
     val lastCloudBackupMillis: Long? = null,
+    val autoSyncEnabled: Boolean = false,
+    val lastAutoBackupStatus: String = "",
+    val retentionLimit: Int = 10,
+    val defaultEncryptEnabled: Boolean = false,
+    val allowUnencryptedAutoBackup: Boolean = false,
+    val passphraseHint: String = "",
+    val historyFilter: BackupHistoryFilter = BackupHistoryFilter.ALL,
     val isSyncingDrive: Boolean = false,
     val isUploadingToDrive: Boolean = false,
     val isExportingFile: Boolean = false,
+    val isPruningSnapshots: Boolean = false,
     val downloadingSnapshotId: String? = null,
     val deletingSnapshotId: String? = null,
     val snapshots: List<DriveSnapshotSummary> = emptyList(),
@@ -106,4 +125,73 @@ data class CloudBackupUiState(
     val pendingShareArtifact: BackupExportArtifact? = null,
     val pendingEncryptedImport: PendingEncryptedImport? = null,
     val pendingRestorePreview: PendingRestorePreview? = null
+) {
+    val filteredSnapshots: List<DriveSnapshotSummary>
+        get() = when (historyFilter) {
+            BackupHistoryFilter.ALL -> snapshots
+            BackupHistoryFilter.ENCRYPTED -> snapshots.filter { it.encrypted }
+            BackupHistoryFilter.VERIFIED_JSON -> snapshots.filter { !it.encrypted }
+        }
+
+    val excessSnapshotCount: Int
+        get() = if (retentionLimit <= 0) 0 else (snapshots.size - retentionLimit).coerceAtLeast(0)
+
+    val totalSnapshotSizeBytes: Long
+        get() = snapshots.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+
+    val needsAttention: Boolean
+        get() = driveError != null ||
+            lastAutoBackupStatus.startsWith("Reconnect", ignoreCase = true) ||
+            lastAutoBackupStatus.startsWith("Last daily backup failed", ignoreCase = true)
+}
+
+data class FirestoreSyncStatus(
+    val isLoaded: Boolean = false,
+    val isFromCache: Boolean = false,
+    val hasPendingWrites: Boolean = false,
+    val hasError: Boolean = false
 )
+
+enum class CombinedSyncStatus {
+    SYNCING,
+    ERROR,
+    OFFLINE_CACHED,
+    SYNCED,
+    FIRESTORE_ONLY
+}
+
+data class CombinedSyncBadgeState(
+    val status: CombinedSyncStatus,
+    val contentDescription: String
+)
+
+fun resolveCombinedSyncStatus(
+    firestore: FirestoreSyncStatus,
+    cloud: CloudBackupUiState
+): CombinedSyncBadgeState {
+    val driveBusy = cloud.isSyncingDrive || cloud.isUploadingToDrive || cloud.isPruningSnapshots
+    val status = when {
+        firestore.hasPendingWrites || driveBusy -> CombinedSyncStatus.SYNCING
+        firestore.hasError || cloud.needsAttention -> CombinedSyncStatus.ERROR
+        firestore.isLoaded && firestore.isFromCache -> CombinedSyncStatus.OFFLINE_CACHED
+        cloud.isDriveConnected -> CombinedSyncStatus.SYNCED
+        else -> CombinedSyncStatus.FIRESTORE_ONLY
+    }
+    val description = when (status) {
+        CombinedSyncStatus.SYNCING ->
+            "Syncing library and Google Drive backup. Hold for Cloud Backup Settings."
+        CombinedSyncStatus.ERROR ->
+            if (firestore.hasError) {
+                "Library sync issue detected. Tap to back up and refresh, hold for Cloud Backup Settings."
+            } else {
+                "Google Drive backup needs attention. Tap to retry, hold for Cloud Backup Settings."
+            }
+        CombinedSyncStatus.OFFLINE_CACHED ->
+            "Offline cached library. Tap to back up when online, hold for Cloud Backup Settings."
+        CombinedSyncStatus.SYNCED ->
+            "Synced with Firestore and Google Drive. Tap to back up and refresh, hold for Cloud Backup Settings."
+        CombinedSyncStatus.FIRESTORE_ONLY ->
+            "Firestore live sync active. Tap to connect Google Drive backup, hold for settings."
+    }
+    return CombinedSyncBadgeState(status = status, contentDescription = description)
+}
