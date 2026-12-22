@@ -62,6 +62,11 @@ class WatchVaultWidget : GlanceAppWidget() {
             val snapshot = WidgetSnapshotStore.load(context)
             val size = androidx.glance.LocalSize.current
             val maxItems = when {
+                size.height >= LARGE_SIZE.height -> 2
+                size.height >= MEDIUM_SIZE.height -> 1
+                else -> 1
+            }
+            val maxUpcoming = when {
                 size.height >= LARGE_SIZE.height -> 3
                 size.height >= MEDIUM_SIZE.height -> 2
                 else -> 1
@@ -69,6 +74,7 @@ class WatchVaultWidget : GlanceAppWidget() {
             WatchVaultWidgetContent(
                 snapshot = snapshot,
                 maxItems = maxItems,
+                maxUpcoming = maxUpcoming,
                 revision = revision
             )
         }
@@ -85,12 +91,16 @@ class WatchVaultWidget : GlanceAppWidget() {
 private fun WatchVaultWidgetContent(
     snapshot: WidgetSnapshot,
     maxItems: Int,
+    maxUpcoming: Int,
     revision: Int
 ) {
     val bgDeep = ColorProvider(Color(0xFF0B0D14))
     val cardSurface = ColorProvider(Color(0xFF171B2B))
+    val upcomingSurface = ColorProvider(Color(0xFF131B2E))
     val crimson = ColorProvider(Color(0xFFE50914))
     val indigo = ColorProvider(Color(0xFF4F46E5))
+    val emerald = ColorProvider(Color(0xFF10B981))
+    val amber = ColorProvider(Color(0xFFF59E0B))
     val textPrimary = ColorProvider(Color(0xFFF8FAFC))
     val textSecondary = ColorProvider(Color(0xFFA5B4FC))
     val textMuted = ColorProvider(Color(0xFF94A3B8))
@@ -166,7 +176,7 @@ private fun WatchVaultWidgetContent(
                     style = TextStyle(color = textMuted, fontSize = 12.sp)
                 )
             }
-        } else if (snapshot.watchingItems.isEmpty()) {
+        } else if (snapshot.watchingItems.isEmpty() && snapshot.upcomingReleases.isEmpty()) {
             Box(
                 modifier = GlanceModifier
                     .fillMaxSize()
@@ -177,12 +187,13 @@ private fun WatchVaultWidgetContent(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Nothing in Watching. Tap to search TMDB.",
+                    text = "Nothing in Watching or upcoming. Tap to search TMDB.",
                     style = TextStyle(color = textMuted, fontSize = 12.sp)
                 )
             }
         } else {
             val visibleItems = snapshot.watchingItems.take(maxItems)
+            val visibleUpcoming = snapshot.upcomingReleases.take(maxUpcoming)
             Column(
                 modifier = GlanceModifier.fillMaxSize(),
                 verticalAlignment = Alignment.Top
@@ -199,8 +210,97 @@ private fun WatchVaultWidgetContent(
                         textSecondary = textSecondary
                     )
                 }
+
+                if (visibleUpcoming.isNotEmpty()) {
+                    Spacer(modifier = GlanceModifier.height(if (visibleItems.isNotEmpty()) 8.dp else 0.dp))
+                    if (maxUpcoming >= 2) {
+                        Text(
+                            text = "UPCOMING AIR DATES",
+                            style = TextStyle(
+                                color = textMuted,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            modifier = GlanceModifier.padding(bottom = 4.dp, start = 2.dp)
+                        )
+                        visibleUpcoming.forEachIndexed { idx, up ->
+                            if (idx > 0) {
+                                Spacer(modifier = GlanceModifier.height(4.dp))
+                            }
+                            WidgetUpcomingRow(
+                                entry = up,
+                                surface = upcomingSurface,
+                                amber = amber,
+                                emerald = emerald,
+                                textPrimary = textPrimary,
+                                textSecondary = textSecondary
+                            )
+                        }
+                    } else {
+                        // Small widget compact next-airing pill
+                        val next = visibleUpcoming.first()
+                        WidgetUpcomingRow(
+                            entry = next,
+                            surface = upcomingSurface,
+                            amber = amber,
+                            emerald = emerald,
+                            textPrimary = textPrimary,
+                            textSecondary = textSecondary
+                        )
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun WidgetUpcomingRow(
+    entry: WidgetUpcomingReleaseEntry,
+    surface: ColorProvider,
+    amber: ColorProvider,
+    emerald: ColorProvider,
+    textPrimary: ColorProvider,
+    textSecondary: ColorProvider
+) {
+    val badgeColor = when (entry.countdownLabel) {
+        "Today" -> amber
+        "Tomorrow" -> emerald
+        else -> textSecondary
+    }
+    Row(
+        modifier = GlanceModifier
+            .fillMaxWidth()
+            .background(surface)
+            .cornerRadius(10.dp)
+            .clickable(actionStartActivity<MainActivity>())
+            .padding(horizontal = 9.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = if (entry.isArmed) "● " else "",
+            style = TextStyle(color = emerald, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        )
+        Text(
+            text = entry.title,
+            maxLines = 1,
+            style = TextStyle(
+                color = textPrimary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            modifier = GlanceModifier.defaultWeight()
+        )
+        Spacer(modifier = GlanceModifier.width(6.dp))
+        Text(
+            text = entry.countdownLabel,
+            maxLines = 1,
+            style = TextStyle(
+                color = badgeColor,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
+        )
     }
 }
 

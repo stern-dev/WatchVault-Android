@@ -28,13 +28,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Movie
@@ -112,6 +111,7 @@ import com.example.ui.components.EpisodePickerSheet
 import com.example.ui.components.FrostedHairlineDivider
 import com.example.ui.components.GlassSurface
 import com.example.ui.components.PlaylistsSheet
+import com.example.ui.components.QuickRateDialog
 import com.example.ui.components.SecureBackupExportDialog
 import com.example.ui.components.TitleDetailContent
 import com.example.ui.components.TitleDetailSheet
@@ -119,6 +119,7 @@ import com.example.ui.components.TmdbSearchOverlay
 import com.example.data.backup.WrappedAnalytics
 import com.example.data.backup.WrappedCardTheme
 import com.example.ui.components.VaultStatsSheet
+import com.example.ui.components.VaultToolsSheet
 import com.example.ui.components.YearlyWrappedRevealPopup
 import com.example.ui.components.YearlyWrappedStoryDialog
 import com.example.ui.components.frostedBarBrush
@@ -137,6 +138,7 @@ import com.example.ui.theme.VaultTextSecondary
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.map
+import java.util.Calendar
 
 @Composable
 fun HomeShell(
@@ -188,10 +190,22 @@ fun HomeShell(
     var autoWrappedPopupDismissedThisSession by remember { mutableStateOf(false) }
     var isAiPicksOpen by remember { mutableStateOf(false) }
     var isPlaylistsOpen by remember { mutableStateOf(false) }
+    var isToolsOpen by remember { mutableStateOf(false) }
+    var quickRateTarget by remember { mutableStateOf<MediaItem?>(null) }
     var detailItemId by remember { mutableStateOf<String?>(null) }
     var editingItem by remember { mutableStateOf<MediaItem?>(null) }
     var episodePickerItem by remember { mutableStateOf<MediaItem?>(null) }
     var seasonPromptItem by remember { mutableStateOf<MediaItem?>(null) }
+
+    val handleMoveToBucket: (MediaItem, MediaBucket) -> Unit = { item, target ->
+        val shouldPromptRate = target == MediaBucket.WATCHED &&
+            item.bucket != MediaBucket.WATCHED.value &&
+            item.personalRating <= 0
+        viewModel.moveToBucket(item, target)
+        if (shouldPromptRate) {
+            quickRateTarget = item
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -456,32 +470,12 @@ fun HomeShell(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
-                            onClick = { isAiPicksOpen = true },
-                            modifier = Modifier.testTag("ai_picks_button")
+                            onClick = { isToolsOpen = true },
+                            modifier = Modifier.testTag("tools_menu_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = "Open AI Watch Picks",
-                                tint = VaultCrimson
-                            )
-                        }
-                        IconButton(
-                            onClick = { isPlaylistsOpen = true },
-                            modifier = Modifier.testTag("playlists_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
-                                contentDescription = "Open Custom Playlists",
-                                tint = VaultEmerald
-                            )
-                        }
-                        IconButton(
-                            onClick = { isStatsOpen = true },
-                            modifier = Modifier.testTag("stats_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.BarChart,
-                                contentDescription = "Open Watch Statistics",
+                                imageVector = Icons.Filled.GridView,
+                                contentDescription = "Open Vault Tools",
                                 tint = VaultIndigoSoft
                             )
                         }
@@ -742,7 +736,7 @@ fun HomeShell(
                                         onSaveInlineNote = { item, note ->
                                             viewModel.updateInlineMemoryNote(item, note)
                                         },
-                                        onMoveToBucket = { item, target -> viewModel.moveToBucket(item, target) },
+                                        onMoveToBucket = handleMoveToBucket,
                                         onDeleteItem = { viewModel.deleteItem(it) }
                                     )
                                 }
@@ -778,7 +772,7 @@ fun HomeShell(
                                         onSaveInlineNote = { item, note ->
                                             viewModel.updateInlineMemoryNote(item, note)
                                         },
-                                        onMoveToBucket = { item, target -> viewModel.moveToBucket(item, target) },
+                                        onMoveToBucket = handleMoveToBucket,
                                         onDeleteItem = { viewModel.deleteItem(it) }
                                     )
                                 }
@@ -807,7 +801,7 @@ fun HomeShell(
                                         onSaveInlineNote = { item, note ->
                                             viewModel.updateInlineMemoryNote(item, note)
                                         },
-                                        onMoveToBucket = { item, target -> viewModel.moveToBucket(item, target) },
+                                        onMoveToBucket = handleMoveToBucket,
                                         onDeleteItem = { viewModel.deleteItem(it) }
                                     )
                                 }
@@ -829,7 +823,7 @@ fun HomeShell(
                                         onSaveInlineNote = { item, note ->
                                             viewModel.updateInlineMemoryNote(item, note)
                                         },
-                                        onMoveToBucket = { item, target -> viewModel.moveToBucket(item, target) },
+                                        onMoveToBucket = handleMoveToBucket,
                                         onDeleteItem = { viewModel.deleteItem(it) }
                                     )
                                 }
@@ -1228,7 +1222,7 @@ fun HomeShell(
         }
     }
 
-    if (autoWrapYear != null && wrappedStoryYear == null && !isSettingsOpen && !isCloudBackupOpen && !isStatsOpen) {
+    if (autoWrapYear != null && wrappedStoryYear == null && !isSettingsOpen && !isCloudBackupOpen && !isStatsOpen && !isToolsOpen && quickRateTarget == null) {
         val wrapPreviewReport = remember(allItems, autoWrapYear) {
             WrappedAnalytics.buildRichReportForYear(allItems, autoWrapYear)
         }
@@ -1280,7 +1274,7 @@ fun HomeShell(
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.moveToBucket(promptItem, recommendedBucket)
+                        handleMoveToBucket(promptItem, recommendedBucket)
                         seasonPromptItem = null
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -1296,6 +1290,39 @@ fun HomeShell(
                     Text("Keep in Watching", color = VaultTextSecondary)
                 }
             }
+        )
+    }
+
+    if (isToolsOpen) {
+        val currentYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
+        VaultToolsSheet(
+            totalItemsCount = allItems.size,
+            playlistCount = mergedPlaylists.size,
+            currentYear = currentYear,
+            syncStatusSummary = combinedSyncState.contentDescription,
+            onOpenAiPicks = { isAiPicksOpen = true },
+            onOpenPlaylists = { isPlaylistsOpen = true },
+            onOpenStats = { isStatsOpen = true },
+            onOpenWrapped = { wrappedStoryYear = currentYear },
+            onOpenCloudBackup = { isCloudBackupOpen = true },
+            onDismiss = { isToolsOpen = false }
+        )
+    }
+
+    val rateTarget = quickRateTarget
+    if (rateTarget != null) {
+        QuickRateDialog(
+            item = rateTarget,
+            onSave = { rating, note ->
+                viewModel.updatePersonalFeedback(
+                    item = rateTarget,
+                    personalRating = rating,
+                    personalReview = note.ifBlank { rateTarget.personalReview },
+                    seasonNotes = rateTarget.seasonNotes
+                )
+                quickRateTarget = null
+            },
+            onSkip = { quickRateTarget = null }
         )
     }
 }

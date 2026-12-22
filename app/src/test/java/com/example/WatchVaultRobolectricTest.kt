@@ -24,10 +24,13 @@ import com.example.ui.CombinedSyncStatus
 import com.example.ui.FirestoreSyncStatus
 import com.example.ui.components.ReminderGroup
 import com.example.ui.components.ReminderListFilter
+import com.example.ui.components.TonightRuntimeFilter
 import com.example.ui.components.buildReminderEntries
 import com.example.ui.components.computeViewingHabits
+import com.example.ui.components.filterTonightCandidates
 import com.example.ui.components.formatCountdownBadge
 import com.example.ui.resolveCombinedSyncStatus
+import com.example.widget.WidgetSnapshotStore
 import com.google.firebase.Timestamp
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -643,5 +646,153 @@ class WatchVaultRobolectricTest {
         // Theme lookup fallback
         assertEquals(WrappedCardTheme.SOLAR_GOLD, WrappedCardTheme.fromKey("solar_gold"))
         assertEquals(WrappedCardTheme.MIDNIGHT_CINEMA, WrappedCardTheme.fromKey("unknown"))
+    }
+
+    @Test
+    fun `WidgetSnapshotStore extracts sorted upcoming air dates and excludes past or watched titles`() {
+        val today = "2026-12-22"
+        val items = listOf(
+            MediaItem(
+                id = "past",
+                title = "Past Release",
+                mediaType = "tv",
+                bucket = MediaBucket.WAITING.value,
+                nextReleaseDate = "2026-12-20",
+                airDateReminderEnabled = true
+            ),
+            MediaItem(
+                id = "watched",
+                title = "Watched Show",
+                mediaType = "tv",
+                bucket = MediaBucket.WATCHED.value,
+                nextReleaseDate = "2026-12-22",
+                airDateReminderEnabled = true
+            ),
+            MediaItem(
+                id = "ended_watching",
+                title = "Ended Show",
+                mediaType = "tv",
+                bucket = MediaBucket.WATCHING.value,
+                seriesStatus = "Ended",
+                nextReleaseDate = "2026-12-23"
+            ),
+            MediaItem(
+                id = "today_unarmed",
+                title = "Beta Today",
+                mediaType = "tv",
+                bucket = MediaBucket.WAITING.value,
+                nextReleaseDate = "2026-12-22",
+                airDateReminderEnabled = false
+            ),
+            MediaItem(
+                id = "today_armed",
+                title = "Zeta Today",
+                mediaType = "tv",
+                bucket = MediaBucket.WAITING.value,
+                nextReleaseDate = "2026-12-22",
+                airDateReminderEnabled = true
+            ),
+            MediaItem(
+                id = "tomorrow_returning",
+                title = "Tomorrow Returning",
+                mediaType = "tv",
+                bucket = MediaBucket.WATCHING.value,
+                seriesStatus = "Returning Series",
+                nextReleaseDate = "2026-12-23",
+                airDateReminderEnabled = true
+            ),
+            MediaItem(
+                id = "later_show",
+                title = "Later Show",
+                mediaType = "tv",
+                bucket = MediaBucket.WAITING.value,
+                nextReleaseDate = "2026-12-28",
+                airDateReminderEnabled = false
+            )
+        )
+
+        val upcoming = WidgetSnapshotStore.extractUpcomingReleasesForWidget(
+            items = items,
+            todayIso = today,
+            maxCount = 3
+        )
+
+        assertEquals(3, upcoming.size)
+        assertEquals("today_armed", upcoming[0].id)
+        assertTrue(upcoming[0].isArmed)
+        assertEquals("Today", upcoming[0].countdownLabel)
+
+        assertEquals("today_unarmed", upcoming[1].id)
+        assertFalse(upcoming[1].isArmed)
+
+        assertEquals("tomorrow_returning", upcoming[2].id)
+        assertEquals("Tomorrow", upcoming[2].countdownLabel)
+
+        // Check days-ahead formatting when maxCount allows the 4th item
+        val allUpcoming = WidgetSnapshotStore.extractUpcomingReleasesForWidget(
+            items = items,
+            todayIso = today,
+            maxCount = 5
+        )
+        assertEquals(4, allUpcoming.size)
+        assertEquals("In 6d", allUpcoming[3].countdownLabel)
+    }
+
+    @Test
+    fun `filterTonightCandidates applies runtime fallbacks and category filters accurately`() {
+        val items = listOf(
+            MediaItem(
+                id = "anime_default",
+                title = "Anime Ep",
+                mediaType = "tv",
+                category = MediaCategory.ANIMATION.value,
+                runtimeMinutes = 0
+            ),
+            MediaItem(
+                id = "tv_default",
+                title = "Drama Ep",
+                mediaType = "tv",
+                category = MediaCategory.TV_SHOW.value,
+                runtimeMinutes = 0
+            ),
+            MediaItem(
+                id = "movie_default",
+                title = "Standard Movie",
+                mediaType = "movie",
+                category = MediaCategory.MOVIE.value,
+                runtimeMinutes = 0
+            ),
+            MediaItem(
+                id = "movie_long",
+                title = "Epic Movie",
+                mediaType = "movie",
+                category = MediaCategory.MOVIE.value,
+                runtimeMinutes = 165
+            ),
+            MediaItem(
+                id = "tv_long_ep",
+                title = "Prestige Hour",
+                mediaType = "tv",
+                category = MediaCategory.TV_SHOW.value,
+                runtimeMinutes = 65
+            )
+        )
+
+        assertEquals(5, filterTonightCandidates(items, TonightRuntimeFilter.ANY, null).size)
+
+        val quick = filterTonightCandidates(items, TonightRuntimeFilter.QUICK_EP, null).map { it.id }
+        assertEquals(listOf("anime_default", "tv_default"), quick)
+
+        val under2h = filterTonightCandidates(items, TonightRuntimeFilter.UNDER_2H, null).map { it.id }
+        assertEquals(listOf("anime_default", "tv_default", "movie_default", "tv_long_ep"), under2h)
+
+        val movieNight = filterTonightCandidates(items, TonightRuntimeFilter.MOVIE_NIGHT, null).map { it.id }
+        assertEquals(listOf("movie_default", "movie_long"), movieNight)
+
+        val animeOnly = filterTonightCandidates(items, TonightRuntimeFilter.QUICK_EP, MediaCategory.ANIMATION).map { it.id }
+        assertEquals(listOf("anime_default"), animeOnly)
+
+        val emptyCombo = filterTonightCandidates(items, TonightRuntimeFilter.MOVIE_NIGHT, MediaCategory.ANIMATION)
+        assertTrue(emptyCombo.isEmpty())
     }
 }

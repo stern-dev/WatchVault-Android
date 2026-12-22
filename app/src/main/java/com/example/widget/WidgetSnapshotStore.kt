@@ -7,11 +7,17 @@ import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.state.updateAppWidgetState
 import com.example.model.MediaBucket
 import com.example.model.MediaItem
+import com.example.notifications.AirDateReminderScheduler
+import com.example.ui.components.formatCountdownBadge
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 data class WidgetWatchEntry(
     val id: String,
@@ -24,10 +30,20 @@ data class WidgetWatchEntry(
     val totalEpisodes: Int
 )
 
+data class WidgetUpcomingReleaseEntry(
+    val id: String,
+    val title: String,
+    val mediaType: String,
+    val airDateIso: String,
+    val countdownLabel: String,
+    val isArmed: Boolean
+)
+
 data class WidgetSnapshot(
     val isSignedIn: Boolean,
     val watchingItems: List<WidgetWatchEntry>,
-    val waitingUpdateCount: Int
+    val waitingUpdateCount: Int,
+    val upcomingReleases: List<WidgetUpcomingReleaseEntry> = emptyList()
 )
 
 object WidgetSnapshotStore {
@@ -35,6 +51,72 @@ object WidgetSnapshotStore {
     private const val KEY_PAYLOAD = "snapshot_json"
     private const val TAG = "WidgetSnapshotStore"
     val KEY_WIDGET_REVISION = intPreferencesKey("widget_revision")
+
+    /**
+     * Pure helper extracting the soonest upcoming TMDB-dated TV episodes and movie sequels
+     * for display on the WatchVault home screen widget.
+     */
+    fun extractUpcomingReleasesForWidget(
+        items: List<MediaItem>,
+        todayIso: String = AirDateReminderScheduler.todayIso(),
+        maxCount: Int = 3
+    ): List<WidgetUpcomingReleaseEntry> {
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+        val fromDate = try {
+            fmt.parse(todayIso.take(10))
+        } catch (_: Exception) {
+            null
+        } ?: return emptyList()
+
+        val fromCal = Calendar.getInstance().apply {
+            time = fromDate
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+
+        return items
+            .filter { item ->
+                item.bucket == MediaBucket.WAITING.value ||
+                    (item.bucket == MediaBucket.WATCHING.value && item.isReturningTvSeries())
+            }
+            .mapNotNull { item ->
+                val cleanDate = item.nextReleaseDate?.takeIf { it.length >= 10 }?.take(10)
+                    ?: return@mapNotNull null
+                if (cleanDate < todayIso) return@mapNotNull null
+                val toDate = try {
+                    fmt.parse(cleanDate)
+                } catch (_: Exception) {
+                    null
+                } ?: return@mapNotNull null
+                val toCal = Calendar.getInstance().apply {
+                    time = toDate
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                val days = TimeUnit.MILLISECONDS.toDays(toCal.timeInMillis - fromCal.timeInMillis).toInt()
+                Triple(days, cleanDate, item)
+            }
+            .sortedWith(
+                compareBy<Triple<Int, String, MediaItem>> { it.first }
+                    .thenByDescending { it.third.airDateReminderEnabled }
+                    .thenBy { it.third.title.lowercase(Locale.US) }
+            )
+            .take(maxCount)
+            .map { (days, cleanDate, item) ->
+                WidgetUpcomingReleaseEntry(
+                    id = item.id,
+                    title = item.title,
+                    mediaType = item.mediaType,
+                    airDateIso = cleanDate,
+                    countdownLabel = formatCountdownBadge(days, cleanDate),
+                    isArmed = item.airDateReminderEnabled
+                )
+            }
+    }
 
     fun load(context: Context): WidgetSnapshot {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -66,10 +148,32 @@ object WidgetSnapshotStore {
                     }
                 }
             }
+            val upcomingArray = root.optJSONArray("upcoming") ?: JSONArray()
+            val upcoming = buildList {
+                for (i in 0 until upcomingArray.length()) {
+                    val obj = upcomingArray.optJSONObject(i) ?: continue
+                    val id = obj.optString("id")
+                    val title = obj.optString("title")
+                    val airDate = obj.optString("airDateIso")
+                    if (id.isNotBlank() && title.isNotBlank() && airDate.isNotBlank()) {
+                        add(
+                            WidgetUpcomingReleaseEntry(
+                                id = id,
+                                title = title,
+                                mediaType = obj.optString("mediaType", "tv"),
+                                airDateIso = airDate,
+                                countdownLabel = obj.optString("countdownLabel", airDate),
+                                isArmed = obj.optBoolean("isArmed", false)
+                            )
+                        )
+                    }
+                }
+            }
             WidgetSnapshot(
                 isSignedIn = isSignedIn,
                 watchingItems = list,
-                waitingUpdateCount = waitingCount
+                waitingUpdateCount = waitingCount,
+                upcomingReleases = upcoming
             )
         } catch (e: Exception) {
             Log.w(TAG, "Failed to parse widget snapshot", e)
@@ -85,6 +189,7 @@ object WidgetSnapshotStore {
             .take(4)
 
         val waitingCount = items.count { it.bucket == MediaBucket.WAITING.value && it.hasNewUpdate }
+        val upcoming = extractUpcomingReleasesForWidget(items, maxCount = 3)
 
         val root = JSONObject().apply {
             put("isSignedIn", true)
@@ -105,6 +210,20 @@ object WidgetSnapshotStore {
                 )
             }
             put("watching", arr)
+            val upArr = JSONArray()
+            upcoming.forEach { entry ->
+                upArr.put(
+                    JSONObject().apply {
+                        put("id", entry.id)
+                        put("title", entry.title)
+                        put("mediaType", entry.mediaType)
+                        put("airDateIso", entry.airDateIso)
+                        put("countdownLabel", entry.countdownLabel)
+                        put("isArmed", entry.isArmed)
+                    }
+                )
+            }
+            put("upcoming", upArr)
         }
 
         val serialized = root.toString()
