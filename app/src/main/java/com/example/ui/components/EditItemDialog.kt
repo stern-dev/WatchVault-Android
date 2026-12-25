@@ -36,7 +36,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.model.MediaCategory
 import com.example.model.MediaItem
 import com.example.ui.theme.VaultCrimson
@@ -104,8 +106,8 @@ fun EditItemDialog(
                 OutlinedTextField(
                     value = note,
                     onValueChange = { if (it.length <= 2000) note = it },
-                    label = { Text("Memory Note") },
-                    placeholder = { Text("e.g. Stopped at 24:10 right after vault escape") },
+                    label = { Text(stringResource(R.string.edit_memory_note_label)) },
+                    placeholder = { Text(stringResource(R.string.edit_memory_note_placeholder)) },
                     minLines = 2,
                     maxLines = 4,
                     colors = OutlinedTextFieldDefaults.colors(
@@ -127,14 +129,14 @@ fun EditItemDialog(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         StepperField(
-                            label = "Season",
+                            label = stringResource(R.string.edit_season_label),
                             value = season,
                             onDecrement = { if (season > 1) season-- },
                             onIncrement = { season++ },
                             modifier = Modifier.weight(1f)
                         )
                         StepperField(
-                            label = "Episode",
+                            label = stringResource(R.string.edit_episode_label),
                             value = episode,
                             onDecrement = { if (episode > 0) episode-- },
                             onIncrement = { episode++ },
@@ -145,7 +147,7 @@ fun EditItemDialog(
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Category",
+                        text = stringResource(R.string.edit_category_label),
                         style = MaterialTheme.typography.labelLarge,
                         color = VaultTextSecondary
                     )
@@ -166,7 +168,7 @@ fun EditItemDialog(
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Source Tag",
+                        text = stringResource(R.string.edit_source_tag_label),
                         style = MaterialTheme.typography.labelLarge,
                         color = VaultTextSecondary
                     )
@@ -174,7 +176,7 @@ fun EditItemDialog(
                         FilterChip(
                             selected = selectedTag.isBlank(),
                             onClick = { selectedTag = "" },
-                            label = { Text("None") }
+                            label = { Text(stringResource(R.string.common_none)) }
                         )
                         allTags.forEach { tag ->
                             FilterChip(
@@ -193,7 +195,7 @@ fun EditItemDialog(
                 if (allPlaylists.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "Custom Playlists",
+                            text = stringResource(R.string.edit_playlists_label),
                             style = MaterialTheme.typography.labelLarge,
                             color = VaultTextSecondary
                         )
@@ -232,12 +234,12 @@ fun EditItemDialog(
                 ),
                 modifier = Modifier.testTag("save_edit_item_button")
             ) {
-                Text("Save")
+                Text(stringResource(R.string.common_save))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = VaultTextSecondary)
+                Text(stringResource(R.string.common_cancel), color = VaultTextSecondary)
             }
         }
     )
@@ -268,7 +270,7 @@ fun StepperField(
             IconButton(onClick = onDecrement) {
                 Icon(
                     imageVector = Icons.Filled.Remove,
-                    contentDescription = "Decrease $label",
+                    contentDescription = stringResource(R.string.edit_decrease_cd, label),
                     tint = VaultTextPrimary
                 )
             }
@@ -281,7 +283,7 @@ fun StepperField(
             IconButton(onClick = onIncrement) {
                 Icon(
                     imageVector = Icons.Filled.Add,
-                    contentDescription = "Increase $label",
+                    contentDescription = stringResource(R.string.edit_increase_cd, label),
                     tint = VaultTextPrimary
                 )
             }

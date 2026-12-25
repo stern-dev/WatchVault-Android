@@ -14,7 +14,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.model.MediaBucket
 import com.example.model.MediaCategory
 import com.example.model.MediaItem
@@ -101,13 +103,14 @@ fun WatchedTab(
         if (filtered.isEmpty()) {
             EmptyBucketState(
                 icon = Icons.Filled.History,
-                title = if (hasActiveFilters) "No Match in History" else "No Watched Titles Yet",
-                subtitle = if (localFilter.isNotBlank()) {
-                    "You haven't logged \"$localFilter\" as watched yet."
-                } else if (hasActiveFilters) {
-                    "No watched titles match your active filters."
-                } else {
-                    "Completed movies and finished series will appear here in chronological #1, #2, #3 order."
+                title = stringResource(
+                    if (hasActiveFilters) R.string.tab_watched_empty_filtered_title
+                    else R.string.tab_watched_empty_title
+                ),
+                subtitle = when {
+                    localFilter.isNotBlank() -> stringResource(R.string.tab_watched_empty_search_subtitle, localFilter)
+                    hasActiveFilters -> stringResource(R.string.tab_watched_empty_filtered_subtitle)
+                    else -> stringResource(R.string.tab_watched_empty_subtitle)
                 },
                 action = if (hasActiveFilters) {
                     {

@@ -267,6 +267,12 @@ object AirDateReminderScheduler {
         wm.cancelUniqueWork(uniqueWorkName(itemId, ReminderStage.DAY_BEFORE))
     }
 
+    fun cancelAllReminders(context: Context) {
+        val wm = WorkManager.getInstance(context.applicationContext)
+        wm.cancelAllWorkByTag(TAG_AIR_DATE_WORK)
+        wm.cancelAllWorkByTag(TAG_AIR_DATE_TEST_WORK)
+    }
+
     fun reconcileAll(
         context: Context,
         items: List<MediaItem>,

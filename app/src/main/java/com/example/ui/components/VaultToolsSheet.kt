@@ -32,9 +32,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.ui.theme.VaultAmber
 import com.example.ui.theme.VaultCrimson
 import com.example.ui.theme.VaultEmerald
@@ -79,13 +82,13 @@ fun VaultToolsSheet(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Vault Tools",
+                    text = stringResource(R.string.tools_title),
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = VaultTextPrimary
                 )
                 Text(
-                    text = "Quick access to smart picks, playlists, habits, and backups.",
+                    text = stringResource(R.string.tools_subtitle),
                     style = MaterialTheme.typography.bodySmall,
                     color = VaultTextSecondary
                 )
@@ -96,8 +99,8 @@ fun VaultToolsSheet(
             VaultToolRow(
                 icon = Icons.Filled.AutoAwesome,
                 accentColor = VaultCrimson,
-                title = "AI Watch Picks",
-                subtitle = "Personalized recommendations from your taste profile",
+                title = stringResource(R.string.tools_ai_picks_title),
+                subtitle = stringResource(R.string.tools_ai_picks_subtitle),
                 testTag = "tool_ai_picks",
                 onClick = {
                     onDismiss()
@@ -108,11 +111,11 @@ fun VaultToolsSheet(
             VaultToolRow(
                 icon = Icons.AutoMirrored.Filled.PlaylistPlay,
                 accentColor = VaultEmerald,
-                title = "Custom Playlists",
+                title = stringResource(R.string.tools_playlists_title),
                 subtitle = if (playlistCount > 0) {
-                    "$playlistCount playlist${if (playlistCount == 1) "" else "s"} across your library"
+                    pluralStringResource(R.plurals.tools_playlists_count_subtitle, playlistCount, playlistCount)
                 } else {
-                    "Organize titles into mood or weekend lists"
+                    stringResource(R.string.tools_playlists_empty_subtitle)
                 },
                 testTag = "tool_playlists",
                 onClick = {
@@ -124,8 +127,8 @@ fun VaultToolsSheet(
             VaultToolRow(
                 icon = Icons.Filled.BarChart,
                 accentColor = VaultIndigoSoft,
-                title = "Watch Statistics & Habits",
-                subtitle = "$totalItemsCount tracked titles • pace, genres & watch hours",
+                title = stringResource(R.string.tools_stats_title),
+                subtitle = stringResource(R.string.tools_stats_subtitle, totalItemsCount),
                 testTag = "tool_stats",
                 onClick = {
                     onDismiss()
@@ -136,8 +139,8 @@ fun VaultToolsSheet(
             VaultToolRow(
                 icon = Icons.Filled.Celebration,
                 accentColor = VaultAmber,
-                title = "$currentYear Yearly Wrapped",
-                subtitle = "Replay your animated year-in-review story & share cards",
+                title = stringResource(R.string.tools_wrapped_title, currentYear),
+                subtitle = stringResource(R.string.tools_wrapped_subtitle),
                 testTag = "tool_wrapped",
                 onClick = {
                     onDismiss()
@@ -148,7 +151,7 @@ fun VaultToolsSheet(
             VaultToolRow(
                 icon = Icons.Filled.CloudDone,
                 accentColor = VaultIndigo,
-                title = "Cloud Backup & Sync",
+                title = stringResource(R.string.tools_cloud_title),
                 subtitle = syncStatusSummary,
                 testTag = "tool_cloud_backup",
                 onClick = {

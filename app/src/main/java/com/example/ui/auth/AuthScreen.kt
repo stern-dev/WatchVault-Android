@@ -201,6 +201,51 @@ fun signOut(
     }
 }
 
+/**
+ * Prompts Google Sign-In via Credential Manager and re-authenticates the active Firebase user.
+ * Fails if the chosen Google account does not match the signed-in Firebase email/UID.
+ */
+suspend fun reauthenticateWithGoogle(
+    context: Context,
+    credentialManager: CredentialManager
+): Result<Unit> {
+    val currentUser = Firebase.auth.currentUser
+        ?: return Result.failure(IllegalStateException("No signed-in user found"))
+    val activity = context.findActivity()
+        ?: return Result.failure(IllegalStateException("Unable to launch Google Sign-In without an Activity context"))
+    val clientId = try {
+        context.getString(R.string.default_web_client_id)
+    } catch (_: Exception) {
+        return Result.failure(IllegalStateException("Google Sign-In configuration missing"))
+    }
+    return try {
+        val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+        val request = GetCredentialRequest.Builder()
+            .addCredentialOption(signInOption)
+            .build()
+        val cred = credentialManager.getCredential(activity, request).credential
+        if (cred !is CustomCredential || cred.type != TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+            return Result.failure(IllegalStateException("Unexpected credential type returned"))
+        }
+        val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
+        val expectedEmail = currentUser.email
+        if (!expectedEmail.isNullOrBlank() && !googleCred.id.equals(expectedEmail, ignoreCase = true)) {
+            return Result.failure(
+                SecurityException("Selected Google account does not match your signed-in account.")
+            )
+        }
+        val authCredential = GoogleAuthProvider.getCredential(googleCred.idToken, null)
+        currentUser.reauthenticate(authCredential).await()
+        Result.success(Unit)
+    } catch (e: GetCredentialCancellationException) {
+        Result.failure(e)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+}
+
 @Composable
 fun AuthScreen(
     onAuthSuccess: () -> Unit

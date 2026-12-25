@@ -27,7 +27,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.model.MediaBucket
 import com.example.model.MediaCategory
 import com.example.model.MediaItem
@@ -138,7 +140,7 @@ fun UpNextTab(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Pick for Me Tonight", color = VaultTextPrimary)
+                    Text(stringResource(R.string.tab_up_next_pick_tonight), color = VaultTextPrimary)
                 }
             }
         }
@@ -162,12 +164,14 @@ fun UpNextTab(
         if (filtered.isEmpty()) {
             EmptyBucketState(
                 icon = Icons.Filled.BookmarkBorder,
-                title = if (hasActiveFilters) "No Matching Queued Titles" else "Up Next Queue is Empty",
-                subtitle = if (hasActiveFilters) {
-                    "No queued titles match your active filters."
-                } else {
-                    "Queue movies, shows, or animations from TMDB search and pin top priorities to the top."
-                },
+                title = stringResource(
+                    if (hasActiveFilters) R.string.tab_up_next_empty_filtered_title
+                    else R.string.tab_up_next_empty_title
+                ),
+                subtitle = stringResource(
+                    if (hasActiveFilters) R.string.tab_up_next_empty_filtered_subtitle
+                    else R.string.tab_up_next_empty_subtitle
+                ),
                 action = if (hasActiveFilters) {
                     {
                         ResetFiltersPrompt(

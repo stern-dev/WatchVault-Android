@@ -3,12 +3,16 @@ package com.example.ui.screens
 import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +42,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -49,6 +54,8 @@ import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -84,13 +91,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.tmdb.TmdbDiscoveryCatalog
 import com.example.notifications.ReleaseNotificationHelper
+import com.example.ui.AccountDeletionStep
 import com.example.ui.CloudBackupUiState
 import com.example.ui.components.AmbientGlassBackdrop
 import com.example.ui.components.FrostedHairlineDivider
@@ -129,6 +141,7 @@ fun SettingsScreen(
     isTestingAirDateReminder: Boolean = false,
     airDateTestStatus: String? = null,
     pinLockEnabled: Boolean,
+    hasPinConfigured: Boolean = false,
     biometricEnabled: Boolean,
     selectedTheme: VaultThemePreset,
     streamingRegion: String,
@@ -147,9 +160,17 @@ fun SettingsScreen(
     onTogglePinLock: (Boolean) -> Unit,
     onToggleBiometric: (Boolean) -> Unit,
     onUpdatePin: (String) -> Unit,
+    onCreatePinAndEnableLock: (String) -> Unit = onUpdatePin,
+    onRemovePin: () -> Unit = {},
     onLockNow: () -> Unit,
     cloudBackupState: CloudBackupUiState = CloudBackupUiState(),
     onOpenCloudBackupSettings: () -> Unit = {},
+    isDeletingAccount: Boolean = false,
+    accountDeletionStep: AccountDeletionStep? = null,
+    accountDeletionError: String? = null,
+    driveBackupCleanupError: String? = null,
+    onDeleteAccountConfirmed: (deleteDriveBackups: Boolean) -> Unit = {},
+    onDismissAccountDeletionFeedback: () -> Unit = {},
     onSignOut: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -160,6 +181,9 @@ fun SettingsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showPinDialog by remember { mutableStateOf(false) }
+    var pinDialogCreatesAndEnables by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var lastDeleteDriveChoice by remember { mutableStateOf(false) }
     var showRegionDialog by remember { mutableStateOf(false) }
     var showReminderTimeDialog by remember { mutableStateOf(false) }
     var pendingAirDateTest by remember { mutableStateOf(false) }
@@ -181,7 +205,7 @@ fun SettingsScreen(
                 onToggleReleaseNotifications(false)
             }
             scope.launch {
-                snackbarHostState.showSnackbar("Notification permission denied. Enable it in Android Settings to receive release alerts.")
+                snackbarHostState.showSnackbar(context.getString(R.string.settings_notification_denied))
             }
         }
     }
@@ -206,12 +230,12 @@ fun SettingsScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back to vault",
+                        contentDescription = stringResource(R.string.common_back_to_vault),
                         tint = VaultTextPrimary
                     )
                 }
                 Text(
-                    text = "Vault Settings",
+                    text = stringResource(R.string.settings_title),
                     style = MaterialTheme.typography.headlineSmall,
                     color = VaultTextPrimary
                 )
@@ -228,9 +252,9 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Appearance & Theme
-            SettingsSectionCard(title = "Appearance & Theme") {
+            SettingsSectionCard(title = stringResource(R.string.settings_section_appearance)) {
                 Text(
-                    text = "Saved locally on this device with instant live preview.",
+                    text = stringResource(R.string.settings_appearance_subtitle),
                     style = MaterialTheme.typography.bodySmall,
                     color = VaultTextSecondary
                 )
@@ -251,18 +275,38 @@ fun SettingsScreen(
             }
 
             // Privacy & Lock
-            SettingsSectionCard(title = "Privacy & Vault Lock") {
-                SettingsToggleRow(
-                    title = "Require Lock on Launch",
-                    subtitle = "Show PIN or biometric screen when WatchVault opens.",
-                    checked = pinLockEnabled,
-                    onCheckedChange = onTogglePinLock
+            SettingsSectionCard(title = stringResource(R.string.settings_section_privacy)) {
+                Text(
+                    text = stringResource(
+                        if (hasPinConfigured) R.string.pin_status_configured
+                        else R.string.pin_status_not_set
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (hasPinConfigured) VaultEmerald else VaultTextSecondary
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 SettingsToggleRow(
-                    title = "Biometric Unlock",
-                    subtitle = "Use fingerprint or face unlock when available.",
-                    checked = biometricEnabled,
+                    title = stringResource(R.string.settings_lock_on_launch_title),
+                    subtitle = stringResource(R.string.settings_lock_on_launch_subtitle),
+                    checked = pinLockEnabled && hasPinConfigured,
+                    onCheckedChange = { wantEnabled ->
+                        if (wantEnabled && !hasPinConfigured) {
+                            pinDialogCreatesAndEnables = true
+                            showPinDialog = true
+                        } else {
+                            onTogglePinLock(wantEnabled)
+                        }
+                    }
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                SettingsToggleRow(
+                    title = stringResource(R.string.settings_biometric_title),
+                    subtitle = stringResource(
+                        if (hasPinConfigured) R.string.settings_biometric_subtitle
+                        else R.string.settings_biometric_requires_pin
+                    ),
+                    checked = biometricEnabled && hasPinConfigured,
+                    enabled = hasPinConfigured,
                     onCheckedChange = onToggleBiometric
                 )
                 Spacer(modifier = Modifier.height(12.dp))
@@ -271,7 +315,10 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedButton(
-                        onClick = { showPinDialog = true },
+                        onClick = {
+                            pinDialogCreatesAndEnables = !hasPinConfigured
+                            showPinDialog = true
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -286,11 +333,20 @@ fun SettingsScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Change PIN", color = VaultTextPrimary)
+                        Text(
+                            text = stringResource(
+                                if (hasPinConfigured) R.string.settings_change_pin
+                                else R.string.settings_set_pin
+                            ),
+                            color = VaultTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
 
                     Button(
                         onClick = onLockNow,
+                        enabled = pinLockEnabled && hasPinConfigured,
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -307,15 +363,30 @@ fun SettingsScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Lock Now")
+                        Text(stringResource(R.string.settings_lock_now), maxLines = 1)
+                    }
+                }
+                if (hasPinConfigured) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    TextButton(
+                        onClick = onRemovePin,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("remove_pin_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_remove_pin),
+                            color = VaultCrimson
+                        )
                     }
                 }
             }
 
             // Manage Source Tags (Synced via Firestore)
-            SettingsSectionCard(title = "Synced Source Tags") {
+            SettingsSectionCard(title = stringResource(R.string.settings_section_tags)) {
                 Text(
-                    text = "Tags sync across all your signed-in devices (e.g. Laptop, Phone, Flash Drive).",
+                    text = stringResource(R.string.settings_tags_subtitle),
                     style = MaterialTheme.typography.bodySmall,
                     color = VaultTextSecondary
                 )
@@ -335,7 +406,7 @@ fun SettingsScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Close,
-                                        contentDescription = "Remove $tag tag",
+                                        contentDescription = stringResource(R.string.settings_remove_tag_cd, tag),
                                         tint = VaultTextSecondary,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -356,7 +427,9 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = newTagInput,
                         onValueChange = { if (it.length <= 40) newTagInput = it },
-                        placeholder = { Text("Add custom tag…", color = VaultTextMuted) },
+                        placeholder = {
+                            Text(stringResource(R.string.settings_add_tag_placeholder), color = VaultTextMuted)
+                        },
                         singleLine = true,
                         modifier = Modifier
                             .weight(1f)
@@ -377,23 +450,26 @@ fun SettingsScreen(
                             contentColor = VaultTextPrimary
                         )
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = "Add source tag")
+                        Icon(
+                            Icons.Filled.Add,
+                            contentDescription = stringResource(R.string.settings_add_tag_cd)
+                        )
                     }
                 }
             }
 
             // TMDB Automation, Alerts & Home Widget
-            SettingsSectionCard(title = "Release Alerts, Widget & TMDB") {
+            SettingsSectionCard(title = stringResource(R.string.settings_section_automation)) {
                 SettingsToggleRow(
-                    title = "Auto-Check Waiting Releases",
-                    subtitle = "Check TMDB every 12h in the background for new seasons & sequels.",
+                    title = stringResource(R.string.settings_auto_check_title),
+                    subtitle = stringResource(R.string.settings_auto_check_subtitle),
                     checked = autoCheckReleases,
                     onCheckedChange = onToggleAutoCheckReleases
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 SettingsToggleRow(
-                    title = "Release Push Notifications",
-                    subtitle = "Send a local notification when a Waiting show or sequel drops.",
+                    title = stringResource(R.string.settings_push_title),
+                    subtitle = stringResource(R.string.settings_push_subtitle),
                     checked = releaseNotificationsEnabled,
                     onCheckedChange = { wantEnabled ->
                         if (!wantEnabled) {
@@ -409,8 +485,8 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 SettingsToggleRow(
-                    title = "Include Specials (Season 0)",
-                    subtitle = "Include OVAs and special episodes when loading TV details.",
+                    title = stringResource(R.string.settings_specials_title),
+                    subtitle = stringResource(R.string.settings_specials_subtitle),
                     checked = includeSpecials,
                     onCheckedChange = onToggleSpecials
                 )
@@ -441,7 +517,12 @@ fun SettingsScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Preview Alert", color = VaultTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = stringResource(R.string.settings_preview_alert),
+                            color = VaultTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
 
                     val widgetManager = remember(context) { AppWidgetManager.getInstance(context) }
@@ -476,7 +557,11 @@ fun SettingsScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Add Widget", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = stringResource(R.string.settings_add_widget),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -491,12 +576,12 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Air-Day Calendar Alert Time",
+                                text = stringResource(R.string.settings_alert_time_title),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = VaultTextPrimary
                             )
                             Text(
-                                text = "Armed calendar reminders fire on the air date at this local time.",
+                                text = stringResource(R.string.settings_alert_time_subtitle),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = VaultTextSecondary
                             )
@@ -550,7 +635,10 @@ fun SettingsScreen(
                                 )
                             },
                             label = {
-                                Text(if (isCustom) activeTimeLabel else "Custom…")
+                                Text(
+                                    if (isCustom) activeTimeLabel
+                                    else stringResource(R.string.settings_alert_time_custom)
+                                )
                             },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = VaultIndigo,
@@ -588,7 +676,10 @@ fun SettingsScreen(
                                 strokeWidth = 2.dp
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Running Scheduled Check…", color = VaultTextPrimary)
+                            Text(
+                                text = stringResource(R.string.settings_test_reminder_running),
+                                color = VaultTextPrimary
+                            )
                         } else {
                             Icon(
                                 imageVector = Icons.Filled.NotificationsActive,
@@ -599,9 +690,9 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = if (armedReminderCount > 0) {
-                                    "Test Air-Day Reminder ($armedReminderCount armed)"
+                                    stringResource(R.string.settings_test_reminder_armed, armedReminderCount)
                                 } else {
-                                    "Test Air-Day Reminder"
+                                    stringResource(R.string.settings_test_reminder)
                                 },
                                 color = VaultTextPrimary,
                                 maxLines = 1,
@@ -621,7 +712,7 @@ fun SettingsScreen(
                 }
                 Spacer(modifier = Modifier.height(14.dp))
                 val activeRegionLabel = if (streamingRegion.isBlank()) {
-                    "Auto (Detected: $resolvedStreamingRegion)"
+                    stringResource(R.string.settings_region_auto, resolvedStreamingRegion)
                 } else {
                     TmdbDiscoveryCatalog.supportedRegions
                         .firstOrNull { it.first == streamingRegion }
@@ -650,7 +741,7 @@ fun SettingsScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Streaming Availability Region",
+                                text = stringResource(R.string.settings_region_title),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = VaultTextPrimary
                             )
@@ -661,7 +752,7 @@ fun SettingsScreen(
                             )
                         }
                         Text(
-                            text = "Change",
+                            text = stringResource(R.string.common_change),
                             style = MaterialTheme.typography.labelLarge,
                             color = VaultCrimson
                         )
@@ -670,7 +761,7 @@ fun SettingsScreen(
             }
 
             // Cloud Backup & Encryption Entry Point
-            SettingsSectionCard(title = "Cloud Backup & Encryption") {
+            SettingsSectionCard(title = stringResource(R.string.settings_section_backup)) {
                 GlassSurface(
                     onClick = onOpenCloudBackupSettings,
                     modifier = Modifier
@@ -701,18 +792,24 @@ fun SettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = if (cloudBackupState.isDriveConnected) {
-                                    "Google Drive Sync & History"
-                                } else {
-                                    "Set Up Google Drive Backup"
-                                },
+                                text = stringResource(
+                                    if (cloudBackupState.isDriveConnected) {
+                                        R.string.settings_backup_connected_title
+                                    } else {
+                                        R.string.settings_backup_setup_title
+                                    }
+                                ),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = VaultTextPrimary
                             )
                             Text(
                                 text = cloudBackupState.lastCloudBackupMillis?.let {
-                                    "Last backup: ${formatTimestampDisplay(it)} • $itemCount titles"
-                                } ?: "Manage sync, backup history, and passphrase encryption",
+                                    stringResource(
+                                        R.string.settings_backup_last,
+                                        formatTimestampDisplay(it),
+                                        itemCount
+                                    )
+                                } ?: stringResource(R.string.settings_backup_subtitle),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = VaultTextSecondary,
                                 maxLines = 2,
@@ -723,16 +820,32 @@ fun SettingsScreen(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 SmallMetaPill(
-                                    text = if (cloudBackupState.autoSyncEnabled) "Daily Wi-Fi" else "Manual",
+                                    text = stringResource(
+                                        if (cloudBackupState.autoSyncEnabled) {
+                                            R.string.settings_backup_daily_wifi
+                                        } else {
+                                            R.string.settings_backup_manual
+                                        }
+                                    ),
                                     tint = if (cloudBackupState.autoSyncEnabled) VaultEmerald else VaultTextSecondary
                                 )
                                 SmallMetaPill(
-                                    text = if (cloudBackupState.defaultEncryptEnabled) "Encrypted Default" else "SHA-256 JSON",
+                                    text = stringResource(
+                                        if (cloudBackupState.defaultEncryptEnabled) {
+                                            R.string.settings_backup_encrypted
+                                        } else {
+                                            R.string.settings_backup_json
+                                        }
+                                    ),
                                     tint = if (cloudBackupState.defaultEncryptEnabled) VaultIndigoSoft else VaultTextSecondary
                                 )
                                 if (cloudBackupState.isDriveConnected) {
                                     SmallMetaPill(
-                                        text = "${cloudBackupState.snapshots.size} snapshots",
+                                        text = pluralStringResource(
+                                            R.plurals.settings_backup_snapshots,
+                                            cloudBackupState.snapshots.size,
+                                            cloudBackupState.snapshots.size
+                                        ),
                                         tint = VaultTextMuted
                                     )
                                 }
@@ -740,7 +853,7 @@ fun SettingsScreen(
                         }
                         Icon(
                             imageVector = Icons.Filled.ChevronRight,
-                            contentDescription = "Open Cloud Backup Settings",
+                            contentDescription = stringResource(R.string.settings_open_backup_cd),
                             tint = VaultTextSecondary
                         )
                     }
@@ -748,15 +861,16 @@ fun SettingsScreen(
             }
 
             // Account
-            SettingsSectionCard(title = "Cloud Sync Account") {
+            SettingsSectionCard(title = stringResource(R.string.settings_section_account)) {
                 Text(
-                    text = userEmail?.takeIf { it.isNotBlank() } ?: "Signed in with Google",
+                    text = userEmail?.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.settings_signed_in_google),
                     style = MaterialTheme.typography.bodyMedium,
                     color = VaultTextPrimary
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Real-time sync active with offline cache enabled.",
+                    text = stringResource(R.string.settings_account_subtitle),
                     style = MaterialTheme.typography.bodySmall,
                     color = VaultTextSecondary
                 )
@@ -779,7 +893,77 @@ fun SettingsScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Sign Out", color = VaultCrimson)
+                    Text(stringResource(R.string.settings_sign_out), color = VaultCrimson)
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                TextButton(
+                    onClick = {
+                        onDismissAccountDeletionFeedback()
+                        showDeleteAccountDialog = true
+                    },
+                    enabled = !isDeletingAccount,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("delete_account_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DeleteForever,
+                        contentDescription = null,
+                        tint = VaultCrimson.copy(alpha = 0.85f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.account_delete_button),
+                        color = VaultCrimson.copy(alpha = 0.9f)
+                    )
+                }
+            }
+
+            // About & Credits (TMDB Attribution)
+            SettingsSectionCard(title = stringResource(R.string.tmdb_section_title)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.themoviedb.org/"))
+                                )
+                            }
+                        }
+                        .padding(vertical = 6.dp)
+                        .testTag("settings_tmdb_attribution_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_tmdb_badge),
+                        contentDescription = stringResource(R.string.tmdb_badge_cd),
+                        modifier = Modifier.height(18.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.tmdb_open_link_hint),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = VaultTextPrimary
+                        )
+                        Text(
+                            text = stringResource(R.string.tmdb_attribution_notice),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VaultTextSecondary
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Filled.ChevronRight,
+                        contentDescription = null,
+                        tint = VaultTextMuted
+                    )
                 }
             }
 
@@ -790,10 +974,76 @@ fun SettingsScreen(
 
     if (showPinDialog) {
         ChangePinDialog(
+            isCreateFlow = pinDialogCreatesAndEnables,
             onDismiss = { showPinDialog = false },
             onConfirm = { newPin ->
-                onUpdatePin(newPin)
+                if (pinDialogCreatesAndEnables) {
+                    onCreatePinAndEnableLock(newPin)
+                } else {
+                    onUpdatePin(newPin)
+                }
                 showPinDialog = false
+            }
+        )
+    }
+
+    if (showDeleteAccountDialog) {
+        DeleteAccountDialog(
+            itemCount = itemCount,
+            hasDriveConnected = cloudBackupState.isDriveConnected,
+            isDeleting = isDeletingAccount,
+            currentStep = accountDeletionStep,
+            errorMessage = accountDeletionError,
+            onDismiss = {
+                if (!isDeletingAccount) {
+                    showDeleteAccountDialog = false
+                    onDismissAccountDeletionFeedback()
+                }
+            },
+            onConfirm = { deleteDrive ->
+                lastDeleteDriveChoice = deleteDrive
+                onDeleteAccountConfirmed(deleteDrive)
+            }
+        )
+    }
+
+    if (driveBackupCleanupError != null) {
+        AlertDialog(
+            onDismissRequest = onDismissAccountDeletionFeedback,
+            containerColor = frostedDialogContainerColor(),
+            title = {
+                Text(stringResource(R.string.account_delete_drive_failed_title), color = VaultTextPrimary)
+            },
+            text = {
+                Text(
+                    stringResource(R.string.account_delete_drive_failed_body, driveBackupCleanupError),
+                    color = VaultTextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { onDeleteAccountConfirmed(false) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = VaultCrimson,
+                        contentColor = VaultTextPrimary
+                    ),
+                    modifier = Modifier.testTag("delete_account_continue_without_drive_button")
+                ) {
+                    Text(stringResource(R.string.account_delete_continue_without_drive))
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onDismissAccountDeletionFeedback) {
+                        Text(stringResource(R.string.common_cancel), color = VaultTextSecondary)
+                    }
+                    TextButton(
+                        onClick = { onDeleteAccountConfirmed(lastDeleteDriveChoice) },
+                        modifier = Modifier.testTag("delete_account_retry_drive_button")
+                    ) {
+                        Text(stringResource(R.string.account_delete_retry), color = VaultIndigoSoft)
+                    }
+                }
             }
         )
     }
@@ -819,7 +1069,7 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showReminderTimeDialog = false },
             containerColor = frostedDialogContainerColor(),
-            title = { Text("Pick Air-Day Alert Time", color = VaultTextPrimary) },
+            title = { Text(stringResource(R.string.settings_pick_time_title), color = VaultTextPrimary) },
             text = {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -851,12 +1101,12 @@ fun SettingsScreen(
                     ),
                     modifier = Modifier.testTag("confirm_custom_reminder_time")
                 ) {
-                    Text("Save Time")
+                    Text(stringResource(R.string.settings_save_time))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showReminderTimeDialog = false }) {
-                    Text("Cancel", color = VaultTextSecondary)
+                    Text(stringResource(R.string.common_cancel), color = VaultTextSecondary)
                 }
             }
         )
@@ -868,6 +1118,7 @@ private fun SettingsToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
+    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
@@ -879,16 +1130,17 @@ private fun SettingsToggleRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
-                color = VaultTextPrimary
+                color = if (enabled) VaultTextPrimary else VaultTextMuted
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = VaultTextSecondary
+                color = if (enabled) VaultTextSecondary else VaultTextMuted
             )
         }
         Switch(
             checked = checked,
+            enabled = enabled,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(checkedTrackColor = VaultIndigo)
         )
@@ -918,9 +1170,11 @@ private fun SettingsSectionCard(
 
 @Composable
 private fun ChangePinDialog(
+    isCreateFlow: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
+    val context = LocalContext.current
     var pin1 by remember { mutableStateOf("") }
     var pin2 by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -929,27 +1183,40 @@ private fun ChangePinDialog(
         onDismissRequest = onDismiss,
         containerColor = frostedDialogContainerColor(),
         title = {
-            Text("Change 4-Digit PIN", color = VaultTextPrimary)
+            Text(
+                stringResource(
+                    if (isCreateFlow) R.string.pin_create_dialog_title
+                    else R.string.settings_pin_dialog_title
+                ),
+                color = VaultTextPrimary
+            )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (isCreateFlow) {
+                    Text(
+                        text = stringResource(R.string.pin_create_dialog_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = VaultTextSecondary
+                    )
+                }
                 OutlinedTextField(
                     value = pin1,
                     onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pin1 = it },
-                    label = { Text("New 4-digit PIN") },
+                    label = { Text(stringResource(R.string.settings_pin_new_label)) },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("pin_dialog_first_input")
                 )
                 OutlinedTextField(
                     value = pin2,
                     onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pin2 = it },
-                    label = { Text("Confirm PIN") },
+                    label = { Text(stringResource(R.string.settings_pin_confirm_label)) },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("pin_dialog_confirm_input")
                 )
                 if (error != null) {
                     Text(
@@ -964,22 +1231,161 @@ private fun ChangePinDialog(
             Button(
                 onClick = {
                     when {
-                        pin1.length != 4 -> error = "PIN must be 4 digits"
-                        pin1 != pin2 -> error = "PINs do not match"
+                        pin1.length != 4 -> error = context.getString(R.string.settings_pin_error_length)
+                        pin1 != pin2 -> error = context.getString(R.string.settings_pin_error_mismatch)
                         else -> onConfirm(pin1)
                     }
                 },
+                modifier = Modifier.testTag("pin_dialog_confirm_button"),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = VaultCrimson,
                     contentColor = VaultTextPrimary
                 )
             ) {
-                Text("Update PIN")
+                Text(
+                    stringResource(
+                        if (isCreateFlow) R.string.pin_create_confirm_button
+                        else R.string.settings_pin_update
+                    )
+                )
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = VaultTextSecondary)
+                Text(stringResource(R.string.common_cancel), color = VaultTextSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun DeleteAccountDialog(
+    itemCount: Int,
+    hasDriveConnected: Boolean,
+    isDeleting: Boolean,
+    currentStep: AccountDeletionStep?,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onConfirm: (deleteDriveBackups: Boolean) -> Unit
+) {
+    var confirmText by remember { mutableStateOf("") }
+    var deleteDriveBackups by remember(hasDriveConnected) { mutableStateOf(false) }
+    val canConfirm = !isDeleting && confirmText.trim().equals("DELETE", ignoreCase = false)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = frostedDialogContainerColor(),
+        title = {
+            Text(
+                text = stringResource(R.string.account_delete_dialog_title),
+                color = VaultTextPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = stringResource(R.string.account_delete_dialog_body, itemCount),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VaultTextSecondary
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(enabled = !isDeleting) { deleteDriveBackups = !deleteDriveBackups }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Checkbox(
+                        checked = deleteDriveBackups,
+                        onCheckedChange = if (isDeleting) null else { checked -> deleteDriveBackups = checked },
+                        colors = CheckboxDefaults.colors(checkedColor = VaultCrimson),
+                        modifier = Modifier.testTag("delete_account_drive_checkbox")
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.account_delete_drive_checkbox),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = VaultTextPrimary
+                        )
+                        Text(
+                            text = stringResource(R.string.account_delete_drive_count_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VaultTextMuted
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = confirmText,
+                    onValueChange = { if (!isDeleting) confirmText = it.uppercase().take(12) },
+                    enabled = !isDeleting,
+                    label = { Text(stringResource(R.string.account_delete_confirm_hint)) },
+                    placeholder = { Text(stringResource(R.string.account_delete_confirm_placeholder)) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("delete_account_confirm_input")
+                )
+
+                if (isDeleting && currentStep != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = VaultCrimson
+                        )
+                        Text(
+                            text = stringResource(
+                                when (currentStep) {
+                                    AccountDeletionStep.DRIVE_BACKUPS -> R.string.account_delete_step_drive
+                                    AccountDeletionStep.REAUTH_CHECK -> R.string.account_delete_step_reauth
+                                    AccountDeletionStep.CLOUD_DATA -> R.string.account_delete_step_cloud
+                                    AccountDeletionStep.AUTH_DELETE -> R.string.account_delete_step_auth
+                                    AccountDeletionStep.LOCAL_CLEANUP -> R.string.account_delete_step_local
+                                }
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VaultTextPrimary
+                        )
+                    }
+                }
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = VaultCrimson,
+                        modifier = Modifier.testTag("delete_account_error_text")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(deleteDriveBackups) },
+                enabled = canConfirm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = VaultCrimson,
+                    contentColor = VaultTextPrimary
+                ),
+                modifier = Modifier.testTag("delete_account_confirm_button")
+            ) {
+                Text(stringResource(R.string.account_delete_confirm_button))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isDeleting
+            ) {
+                Text(stringResource(R.string.common_cancel), color = VaultTextSecondary)
             }
         }
     )
@@ -1089,7 +1495,7 @@ private fun ThemeSwatchCard(
                     if (isSelected) {
                         Icon(
                             imageVector = Icons.Filled.CheckCircle,
-                            contentDescription = "${preset.displayName} active",
+                            contentDescription = stringResource(R.string.settings_theme_active_cd, preset.displayName),
                             tint = palette.primary,
                             modifier = Modifier
                                 .size(16.dp)
@@ -1132,9 +1538,9 @@ private fun StreamingRegionPickerDialog(
         containerColor = frostedDialogContainerColor(),
         title = {
             Column {
-                Text("Streaming Region", color = VaultTextPrimary)
+                Text(stringResource(R.string.settings_region_dialog_title), color = VaultTextPrimary)
                 Text(
-                    text = "Used for TMDB Where to Stream providers (Auto: $resolvedRegion)",
+                    text = stringResource(R.string.settings_region_dialog_subtitle, resolvedRegion),
                     style = MaterialTheme.typography.bodySmall,
                     color = VaultTextSecondary
                 )
@@ -1171,7 +1577,11 @@ private fun StreamingRegionPickerDialog(
                         ) {
                             Icon(
                                 imageVector = if (isSelected) Icons.Filled.RadioButtonChecked else Icons.Filled.RadioButtonUnchecked,
-                                contentDescription = if (isSelected) "$label selected" else "Select $label",
+                                contentDescription = stringResource(
+                                    if (isSelected) R.string.settings_region_selected_cd
+                                    else R.string.settings_region_select_cd,
+                                    label
+                                ),
                                 tint = if (isSelected) VaultCrimson else VaultTextMuted,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -1188,7 +1598,7 @@ private fun StreamingRegionPickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Close", color = VaultTextSecondary)
+                Text(stringResource(R.string.common_close), color = VaultTextSecondary)
             }
         }
     )

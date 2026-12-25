@@ -11,6 +11,9 @@ import com.example.data.backup.WatchVaultBackupBundle
 import com.example.data.backup.WrappedAnalytics
 import com.example.data.backup.WrappedCardSharer
 import com.example.data.backup.WrappedCardTheme
+import com.example.data.preferences.PinLockoutState
+import com.example.data.preferences.PinSecurityHelper
+import com.example.data.tmdb.TmdbService
 import com.example.model.MediaBucket
 import com.example.model.MediaCategory
 import com.example.model.MediaItem
@@ -794,5 +797,104 @@ class WatchVaultRobolectricTest {
 
         val emptyCombo = filterTonightCandidates(items, TonightRuntimeFilter.MOVIE_NIGHT, MediaCategory.ANIMATION)
         assertTrue(emptyCombo.isEmpty())
+    }
+
+    @Test
+    fun `TmdbService normalizeProxyBaseUrl enforces HTTPS and rejects unsafe URLs`() {
+        assertEquals(
+            "https://proxy.example.com/3/",
+            TmdbService.normalizeProxyBaseUrl("https://proxy.example.com/3")
+        )
+        assertEquals(
+            "https://proxy.example.com/tmdb/3/",
+            TmdbService.normalizeProxyBaseUrl("  https://proxy.example.com/tmdb/3/  ")
+        )
+        assertNull(TmdbService.normalizeProxyBaseUrl(""))
+        assertNull(TmdbService.normalizeProxyBaseUrl("   "))
+        assertNull(TmdbService.normalizeProxyBaseUrl("http://proxy.example.com/3/"))
+        assertNull(TmdbService.normalizeProxyBaseUrl("https://user:pass@proxy.example.com/3/"))
+        assertNull(TmdbService.normalizeProxyBaseUrl("https://proxy.example.com/3/?api_key=leak"))
+        assertNull(TmdbService.normalizeProxyBaseUrl("https://proxy.example.com/3/#frag"))
+        assertNull(TmdbService.normalizeProxyBaseUrl("not-a-url"))
+    }
+
+    @Test
+    fun `TmdbService redactApiKeyInLog hides api_key values and keeps other params`() {
+        assertEquals(
+            "--> GET https://api.themoviedb.org/3/search/multi?query=dune&api_key=REDACTED",
+            TmdbService.redactApiKeyInLog(
+                "--> GET https://api.themoviedb.org/3/search/multi?query=dune&api_key=secret123"
+            )
+        )
+        assertEquals(
+            "--> GET https://api.themoviedb.org/3/tv/1396?api_key=REDACTED&language=en-US",
+            TmdbService.redactApiKeyInLog(
+                "--> GET https://api.themoviedb.org/3/tv/1396?api_key=abc987&language=en-US"
+            )
+        )
+        assertEquals(
+            "--> GET https://proxy.example.com/3/trending/all/week?page=2",
+            TmdbService.redactApiKeyInLog(
+                "--> GET https://proxy.example.com/3/trending/all/week?page=2"
+            )
+        )
+    }
+
+    @Test
+    fun `PinSecurityHelper hashes with unique salts and verifies accurately`() {
+        val recordA = PinSecurityHelper.hashPin("7412", iterations = 1_000)
+        val recordB = PinSecurityHelper.hashPin("7412", iterations = 1_000)
+
+        assertNotEquals(recordA.saltBase64, recordB.saltBase64)
+        assertNotEquals(recordA.hashBase64, recordB.hashBase64)
+        assertTrue(PinSecurityHelper.verifyPin("7412", recordA))
+        assertTrue(PinSecurityHelper.verifyPin("7412", recordB))
+        assertFalse(PinSecurityHelper.verifyPin("7413", recordA))
+        assertFalse(PinSecurityHelper.verifyPin("123", recordA))
+        assertFalse(PinSecurityHelper.verifyPin("abcd", recordA))
+    }
+
+    @Test
+    fun `PinSecurityHelper enforces scaling cooldown after 5 wrong attempts up to 15 minutes`() {
+        val baseNow = 1_000_000L
+        var state = PinLockoutState()
+
+        // Attempts 1..4 increment without triggering lockout
+        for (attempt in 1..4) {
+            state = PinSecurityHelper.computeFailedAttemptState(state, baseNow)
+            assertEquals(attempt, state.failedAttempts)
+            assertEquals(0, state.lockoutTier)
+            assertFalse(state.isLockedOut(baseNow))
+        }
+
+        // 5th attempt triggers tier 1 (30s) lockout and resets counter
+        state = PinSecurityHelper.computeFailedAttemptState(state, baseNow)
+        assertEquals(0, state.failedAttempts)
+        assertEquals(1, state.lockoutTier)
+        assertEquals(baseNow + 30_000L, state.lockoutUntilMillis)
+        assertTrue(state.isLockedOut(baseNow))
+        assertEquals(30, state.remainingCooldownSeconds(baseNow))
+
+        // Verify scaling schedule for subsequent tiers
+        assertEquals(30_000L, PinSecurityHelper.lockoutDurationForTier(1))
+        assertEquals(60_000L, PinSecurityHelper.lockoutDurationForTier(2))
+        assertEquals(120_000L, PinSecurityHelper.lockoutDurationForTier(3))
+        assertEquals(300_000L, PinSecurityHelper.lockoutDurationForTier(4))
+        assertEquals(900_000L, PinSecurityHelper.lockoutDurationForTier(5))
+        assertEquals(900_000L, PinSecurityHelper.lockoutDurationForTier(9))
+    }
+
+    @Test
+    fun `PinSecurityHelper shouldRelockAfterBackground honors enablement, PIN presence, and 5-minute window`() {
+        val leftAt = 50_000L
+        val timeout = PinSecurityHelper.BACKGROUND_RELOCK_TIMEOUT_MILLIS
+        assertEquals(300_000L, timeout)
+
+        assertFalse(PinSecurityHelper.shouldRelockAfterBackground(false, true, leftAt, leftAt + timeout + 1))
+        assertFalse(PinSecurityHelper.shouldRelockAfterBackground(true, false, leftAt, leftAt + timeout + 1))
+        assertFalse(PinSecurityHelper.shouldRelockAfterBackground(true, true, null, leftAt + timeout + 1))
+        assertFalse(PinSecurityHelper.shouldRelockAfterBackground(true, true, leftAt, leftAt + timeout - 1))
+        assertTrue(PinSecurityHelper.shouldRelockAfterBackground(true, true, leftAt, leftAt + timeout))
+        assertTrue(PinSecurityHelper.shouldRelockAfterBackground(true, true, leftAt, leftAt + timeout + 60_000L))
     }
 }

@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -23,6 +24,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.credentials.CredentialManager
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -31,6 +35,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.ai.configureAppCheck
 import com.example.data.firestore.FirestoreInstanceProvider
 import com.example.data.firestore.MediaRepository
+import com.example.data.preferences.PinSecurityHelper
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.tmdb.TmdbService
 import com.example.notifications.ReleaseNotificationHelper
@@ -174,18 +179,48 @@ private fun AuthenticatedVaultRoot(
         }
     )
 
-    val expectedPin by viewModel.pinCode.collectAsStateWithLifecycle()
+    val hasPinConfigured by viewModel.hasPinConfigured.collectAsStateWithLifecycle()
     val pinLockEnabled by viewModel.pinLockEnabled.collectAsStateWithLifecycle()
+    val pinLockoutState by viewModel.pinLockoutState.collectAsStateWithLifecycle()
     val biometricEnabled by viewModel.biometricEnabled.collectAsStateWithLifecycle()
 
     var hasUnlockedThisSession by remember(currentUserId) { mutableStateOf(false) }
     var initializedLockGate by remember(currentUserId) { mutableStateOf(false) }
+    var backgroundedAtElapsedMillis by remember(currentUserId) { mutableStateOf<Long?>(null) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, pinLockEnabled, hasPinConfigured) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    backgroundedAtElapsedMillis = SystemClock.elapsedRealtime()
+                }
+                Lifecycle.Event.ON_START -> {
+                    if (PinSecurityHelper.shouldRelockAfterBackground(
+                            pinLockEnabled = pinLockEnabled == true,
+                            hasPinConfigured = hasPinConfigured,
+                            backgroundedAtElapsedMillis = backgroundedAtElapsedMillis,
+                            returnedAtElapsedMillis = SystemClock.elapsedRealtime()
+                        )
+                    ) {
+                        hasUnlockedThisSession = false
+                    }
+                    backgroundedAtElapsedMillis = null
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(pinLockEnabled) {
         val enabled = pinLockEnabled ?: return@LaunchedEffect
         if (!initializedLockGate) {
             initializedLockGate = true
             hasUnlockedThisSession = !enabled
+        } else if (!enabled) {
+            hasUnlockedThisSession = true
         }
     }
 
@@ -198,10 +233,19 @@ private fun AuthenticatedVaultRoot(
         ) {
             CircularProgressIndicator(color = VaultCrimson)
         }
-    } else if (!hasUnlockedThisSession) {
+    } else if (!hasUnlockedThisSession && pinLockEnabled == true && hasPinConfigured) {
         PinLockScreen(
-            expectedPin = expectedPin,
             biometricEnabled = biometricEnabled,
+            lockoutState = pinLockoutState,
+            onVerifyPin = viewModel::verifyPin,
+            onRecordFailedAttempt = viewModel::recordFailedPinAttempt,
+            onResetLockout = viewModel::resetPinLockout,
+            onResetPinViaGoogle = {
+                viewModel.removePinAndDisableLock(
+                    message = context.getString(R.string.pin_reset_google_success)
+                )
+                hasUnlockedThisSession = true
+            },
             onUnlocked = { hasUnlockedThisSession = true }
         )
     } else {
@@ -211,7 +255,11 @@ private fun AuthenticatedVaultRoot(
             deepLinkBucket = deepLinkBucket,
             deepLinkItemId = deepLinkItemId,
             onConsumeDeepLink = onConsumeDeepLink,
-            onLockNow = { hasUnlockedThisSession = false },
+            onLockNow = {
+                if (pinLockEnabled == true && hasPinConfigured) {
+                    hasUnlockedThisSession = false
+                }
+            },
             onSignOut = {
                 signOut(credentialManager = credentialManager, scope = scope)
             }

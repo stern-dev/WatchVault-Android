@@ -46,10 +46,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.model.MediaCategory
 import com.example.model.MediaItem
 import com.example.ui.theme.VaultAmber
@@ -190,13 +193,13 @@ fun PickForMeSheet(
                 )
                 Column {
                     Text(
-                        text = "Pick for Me Tonight",
+                        text = stringResource(R.string.roulette_title),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = VaultTextPrimary
                     )
                     Text(
-                        text = "${candidates.size} match${if (candidates.size == 1) "" else "es"} from your Up Next queue",
+                        text = pluralStringResource(R.plurals.roulette_match_count, candidates.size, candidates.size),
                         style = MaterialTheme.typography.labelSmall,
                         color = VaultTextSecondary
                     )
@@ -205,7 +208,7 @@ fun PickForMeSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "RUNTIME",
+                    text = stringResource(R.string.roulette_runtime_label),
                     style = MaterialTheme.typography.labelSmall,
                     color = VaultTextMuted,
                     fontWeight = FontWeight.SemiBold
@@ -250,7 +253,7 @@ fun PickForMeSheet(
                 }
 
                 Text(
-                    text = "CATEGORY",
+                    text = stringResource(R.string.roulette_category_label),
                     style = MaterialTheme.typography.labelSmall,
                     color = VaultTextMuted,
                     fontWeight = FontWeight.SemiBold
@@ -269,7 +272,7 @@ fun PickForMeSheet(
                                 spinTrigger++
                             }
                         },
-                        label = { Text("All") },
+                        label = { Text(stringResource(R.string.common_all)) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = VaultIndigo.copy(alpha = 0.28f),
                             selectedLabelColor = VaultIndigoSoft,
@@ -324,13 +327,13 @@ fun PickForMeSheet(
                             modifier = Modifier.size(36.dp)
                         )
                         Text(
-                            text = "No matching titles",
+                            text = stringResource(R.string.roulette_empty_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = VaultTextPrimary
                         )
                         Text(
-                            text = "Try loosening your runtime or category filter to spin again.",
+                            text = stringResource(R.string.roulette_empty_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = VaultTextSecondary,
                             textAlign = TextAlign.Center
@@ -367,7 +370,9 @@ fun PickForMeSheet(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 PillBadge(
-                                    text = if (isSpinning) "Shuffling…" else "Tonight's Winner",
+                                    text = stringResource(
+                                        if (isSpinning) R.string.roulette_shuffling else R.string.roulette_winner
+                                    ),
                                     containerColor = if (isSpinning) {
                                         VaultIndigoSoft.copy(alpha = 0.22f)
                                     } else {
@@ -467,7 +472,7 @@ fun PickForMeSheet(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Spin Again", color = VaultTextPrimary)
+                            Text(stringResource(R.string.roulette_spin_again), color = VaultTextPrimary)
                         }
 
                         Button(
@@ -493,7 +498,7 @@ fun PickForMeSheet(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Start Watching")
+                            Text(stringResource(R.string.roulette_start_watching))
                         }
                     }
 
@@ -518,7 +523,7 @@ fun PickForMeSheet(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("View Details", color = VaultTextPrimary)
+                        Text(stringResource(R.string.roulette_view_details), color = VaultTextPrimary)
                     }
                 }
             }

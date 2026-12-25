@@ -39,7 +39,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.model.MediaBucket
 import com.example.model.MediaCategory
 import com.example.model.MediaItem
@@ -121,7 +123,7 @@ fun WaitingTab(
                 onBulkArmReminders(bulkTargets)
             }
         } else if (target != null || !bulkTargets.isNullOrEmpty()) {
-            onStatusMessage("Notification permission is required for release alerts.")
+            onStatusMessage(context.getString(R.string.tab_waiting_permission_required))
         }
     }
 
@@ -252,7 +254,10 @@ fun WaitingTab(
                             strokeWidth = 2.dp
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Checking TMDB Air Dates…", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            text = stringResource(R.string.tab_waiting_checking_dates),
+                            style = MaterialTheme.typography.labelLarge
+                        )
                     } else {
                         Icon(
                             imageVector = Icons.Filled.Refresh,
@@ -260,7 +265,10 @@ fun WaitingTab(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Check Releases", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            text = stringResource(R.string.tab_waiting_check_releases),
+                            style = MaterialTheme.typography.labelLarge
+                        )
                     }
                 }
             }
@@ -300,13 +308,13 @@ fun WaitingTab(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ViewList,
-                                contentDescription = "List view",
+                                contentDescription = stringResource(R.string.tab_waiting_view_list_cd),
                                 tint = if (isList) VaultTextPrimary else VaultTextMuted,
                                 modifier = Modifier.size(17.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "List",
+                                text = stringResource(R.string.tab_waiting_view_list),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (isList) VaultTextPrimary else VaultTextMuted,
                                 maxLines = 1
@@ -332,13 +340,13 @@ fun WaitingTab(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.CalendarMonth,
-                                contentDescription = "Calendar view",
+                                contentDescription = stringResource(R.string.tab_waiting_view_calendar_cd),
                                 tint = if (isCal) VaultTextPrimary else VaultTextMuted,
                                 modifier = Modifier.size(17.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "Calendar",
+                                text = stringResource(R.string.tab_waiting_view_calendar),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (isCal) VaultTextPrimary else VaultTextMuted,
                                 maxLines = 1
@@ -364,13 +372,13 @@ fun WaitingTab(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.NotificationsActive,
-                                contentDescription = "Reminders view",
+                                contentDescription = stringResource(R.string.tab_waiting_view_reminders_cd),
                                 tint = if (isRem) VaultTextPrimary else VaultTextMuted,
                                 modifier = Modifier.size(17.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "Reminders",
+                                text = stringResource(R.string.tab_waiting_view_reminders),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (isRem) VaultTextPrimary else VaultTextMuted,
                                 maxLines = 1
@@ -404,13 +412,16 @@ fun WaitingTab(
         } else if (showCalendarEmpty || showListEmpty) {
             EmptyBucketState(
                 icon = Icons.Filled.HourglassEmpty,
-                title = if (hasActiveFilters) "No Matching Titles" else "No Waiting Titles",
+                title = stringResource(
+                    if (hasActiveFilters) R.string.tab_waiting_empty_filtered_title
+                    else R.string.tab_waiting_empty_title
+                ),
                 subtitle = when {
-                    hasActiveFilters -> "No waiting or returning titles match your active filters."
+                    hasActiveFilters -> stringResource(R.string.tab_waiting_empty_filtered_subtitle)
                     viewMode == WaitingViewMode.CALENDAR ->
-                        "Shows between seasons, movie sequels, and returning shows in Watching appear on your calendar."
+                        stringResource(R.string.tab_waiting_empty_calendar_subtitle)
                     else ->
-                        "Shows caught up between seasons and movies with upcoming sequels live here."
+                        stringResource(R.string.tab_waiting_empty_list_subtitle)
                 },
                 action = if (hasActiveFilters) {
                     {

@@ -3,4 +3,252 @@
     <string name="widget_description">Continue watching your shows and log +1 Ep straight from your home screen.</string>
     <string name="notification_channel_releases_name">Release Alerts</string>
     <string name="notification_channel_releases_desc">Alerts when a tracked Waiting show or sequel drops a new release.</string>
+
+    <!-- Common -->
+    <string name="common_save">Save</string>
+    <string name="common_cancel">Cancel</string>
+    <string name="common_close">Close</string>
+    <string name="common_skip">Skip</string>
+    <string name="common_none">None</string>
+    <string name="common_all">All</string>
+    <string name="common_change">Change</string>
+    <string name="common_back_to_vault">Back to vault</string>
+
+    <!-- Home Shell & Toolbar -->
+    <string name="toolbar_subtitle_counts">%1$d tracked • %2$d watched</string>
+    <string name="toolbar_open_tools">Open Vault Tools</string>
+    <string name="toolbar_open_settings">Open Settings</string>
+    <string name="toolbar_search_cd">Search TMDB</string>
+    <string name="toolbar_search_placeholder">Search TMDB movies, shows, anime…</string>
+    <plurals name="banner_new_releases">
+        <item quantity="one">%1$d new season/sequel release ready in Waiting!</item>
+        <item quantity="other">%1$d new season/sequel releases ready in Waiting!</item>
+    </plurals>
+    <string name="sync_error_title">Sync Error</string>
+    <string name="split_empty_title">Select a Title</string>
+    <string name="split_empty_subtitle">Tap any movie or show on the left to inspect its trailer, streaming availability, cast, episode checkboxes, playlists, and notes.</string>
+
+    <!-- Season Complete Prompt -->
+    <string name="season_prompt_caught_up_title">Caught Up!</string>
+    <string name="season_prompt_complete_title">Series Complete!</string>
+    <string name="season_prompt_caught_up_body">You finished the latest available season of \"%1$s\". Move to Waiting for Next Season?</string>
+    <string name="season_prompt_complete_body">You finished all episodes of \"%1$s\". Move to Watched History?</string>
+    <string name="season_prompt_move_waiting">Move to Waiting</string>
+    <string name="season_prompt_move_watched">Move to Watched</string>
+    <string name="season_prompt_keep_watching">Keep in Watching</string>
+
+    <!-- Watching Tab -->
+    <string name="tab_watching_empty_filtered_title">No Matching Titles</string>
+    <string name="tab_watching_empty_title">Nothing in Watching</string>
+    <string name="tab_watching_empty_filtered_subtitle">No currently watching titles match your active filters.</string>
+    <string name="tab_watching_empty_subtitle">Tap the search bar above to add a show, anime, or movie you\'re currently watching.</string>
+
+    <!-- Waiting Tab -->
+    <string name="tab_waiting_check_releases">Check Releases</string>
+    <string name="tab_waiting_checking_dates">Checking TMDB Air Dates…</string>
+    <string name="tab_waiting_view_list">List</string>
+    <string name="tab_waiting_view_list_cd">List view</string>
+    <string name="tab_waiting_view_calendar">Calendar</string>
+    <string name="tab_waiting_view_calendar_cd">Calendar view</string>
+    <string name="tab_waiting_view_reminders">Reminders</string>
+    <string name="tab_waiting_view_reminders_cd">Reminders view</string>
+    <string name="tab_waiting_empty_filtered_title">No Matching Titles</string>
+    <string name="tab_waiting_empty_title">No Waiting Titles</string>
+    <string name="tab_waiting_empty_filtered_subtitle">No waiting or returning titles match your active filters.</string>
+    <string name="tab_waiting_empty_calendar_subtitle">Shows between seasons, movie sequels, and returning shows in Watching appear on your calendar.</string>
+    <string name="tab_waiting_empty_list_subtitle">Shows caught up between seasons and movies with upcoming sequels live here.</string>
+    <string name="tab_waiting_permission_required">Notification permission is required for release alerts.</string>
+
+    <!-- Up Next Tab -->
+    <string name="tab_up_next_pick_tonight">Pick for Me Tonight</string>
+    <string name="tab_up_next_empty_filtered_title">No Matching Queued Titles</string>
+    <string name="tab_up_next_empty_title">Up Next Queue is Empty</string>
+    <string name="tab_up_next_empty_filtered_subtitle">No queued titles match your active filters.</string>
+    <string name="tab_up_next_empty_subtitle">Queue movies, shows, or animations from TMDB search and pin top priorities to the top.</string>
+
+    <!-- Watched Tab -->
+    <string name="tab_watched_empty_filtered_title">No Match in History</string>
+    <string name="tab_watched_empty_title">No Watched Titles Yet</string>
+    <string name="tab_watched_empty_search_subtitle">You haven\'t logged \"%1$s\" as watched yet.</string>
+    <string name="tab_watched_empty_filtered_subtitle">No watched titles match your active filters.</string>
+    <string name="tab_watched_empty_subtitle">Completed movies and finished series will appear here in chronological #1, #2, #3 order.</string>
+
+    <!-- Vault Tools Sheet -->
+    <string name="tools_title">Vault Tools</string>
+    <string name="tools_subtitle">Quick access to smart picks, playlists, habits, and backups.</string>
+    <string name="tools_ai_picks_title">AI Watch Picks</string>
+    <string name="tools_ai_picks_subtitle">Personalized recommendations from your taste profile</string>
+    <string name="tools_playlists_title">Custom Playlists</string>
+    <plurals name="tools_playlists_count_subtitle">
+        <item quantity="one">%1$d playlist across your library</item>
+        <item quantity="other">%1$d playlists across your library</item>
+    </plurals>
+    <string name="tools_playlists_empty_subtitle">Organize titles into mood or weekend lists</string>
+    <string name="tools_stats_title">Watch Statistics &amp; Habits</string>
+    <string name="tools_stats_subtitle">%1$d tracked titles • pace, genres &amp; watch hours</string>
+    <string name="tools_wrapped_title">%1$d Yearly Wrapped</string>
+    <string name="tools_wrapped_subtitle">Replay your animated year-in-review story &amp; share cards</string>
+    <string name="tools_cloud_title">Cloud Backup &amp; Sync</string>
+
+    <!-- Pick for Me Tonight Sheet -->
+    <string name="roulette_title">Pick for Me Tonight</string>
+    <plurals name="roulette_match_count">
+        <item quantity="one">%1$d match from your Up Next queue</item>
+        <item quantity="other">%1$d matches from your Up Next queue</item>
+    </plurals>
+    <string name="roulette_runtime_label">RUNTIME</string>
+    <string name="roulette_category_label">CATEGORY</string>
+    <string name="roulette_empty_title">No matching titles</string>
+    <string name="roulette_empty_subtitle">Try loosening your runtime or category filter to spin again.</string>
+    <string name="roulette_shuffling">Shuffling…</string>
+    <string name="roulette_winner">Tonight\'s Winner</string>
+    <string name="roulette_spin_again">Spin Again</string>
+    <string name="roulette_start_watching">Start Watching</string>
+    <string name="roulette_view_details">View Details</string>
+
+    <!-- Quick Rate Dialog -->
+    <string name="quick_rate_title">How was it?</string>
+    <string name="quick_rate_moved_subtitle">Moved to Watched History</string>
+    <string name="quick_rate_caption_0">Tap a star to rate</string>
+    <string name="quick_rate_caption_1">Not for me</string>
+    <string name="quick_rate_caption_2">It was okay</string>
+    <string name="quick_rate_caption_3">Solid watch</string>
+    <string name="quick_rate_caption_4">Really enjoyed it</string>
+    <string name="quick_rate_caption_5">All-time favorite!</string>
+    <plurals name="quick_rate_star_cd">
+        <item quantity="one">Rate %1$d star</item>
+        <item quantity="other">Rate %1$d stars</item>
+    </plurals>
+    <string name="quick_rate_note_label">Quick note (optional)</string>
+    <string name="quick_rate_note_placeholder">Best scene, ending thoughts…</string>
+    <string name="quick_rate_save">Save Rating</string>
+
+    <!-- Edit Item Dialog -->
+    <string name="edit_memory_note_label">Memory Note</string>
+    <string name="edit_memory_note_placeholder">e.g. Stopped at 24:10 right after vault escape</string>
+    <string name="edit_season_label">Season</string>
+    <string name="edit_episode_label">Episode</string>
+    <string name="edit_category_label">Category</string>
+    <string name="edit_source_tag_label">Source Tag</string>
+    <string name="edit_playlists_label">Custom Playlists</string>
+    <string name="edit_decrease_cd">Decrease %1$s</string>
+    <string name="edit_increase_cd">Increase %1$s</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">Vault Settings</string>
+    <string name="settings_notification_denied">Notification permission denied. Enable it in Android Settings to receive release alerts.</string>
+    <string name="settings_section_appearance">Appearance &amp; Theme</string>
+    <string name="settings_appearance_subtitle">Saved locally on this device with instant live preview.</string>
+    <string name="settings_section_privacy">Privacy &amp; Vault Lock</string>
+    <string name="settings_lock_on_launch_title">Require Lock on Launch</string>
+    <string name="settings_lock_on_launch_subtitle">Show PIN or biometric screen when WatchVault opens.</string>
+    <string name="settings_biometric_title">Biometric Unlock</string>
+    <string name="settings_biometric_subtitle">Use fingerprint or face unlock when available.</string>
+    <string name="settings_change_pin">Change PIN</string>
+    <string name="settings_lock_now">Lock Now</string>
+    <string name="settings_section_tags">Synced Source Tags</string>
+    <string name="settings_tags_subtitle">Tags sync across all your signed-in devices (e.g. Laptop, Phone, Flash Drive).</string>
+    <string name="settings_remove_tag_cd">Remove %1$s tag</string>
+    <string name="settings_add_tag_placeholder">Add custom tag…</string>
+    <string name="settings_add_tag_cd">Add source tag</string>
+    <string name="settings_section_automation">Release Alerts, Widget &amp; TMDB</string>
+    <string name="settings_auto_check_title">Auto-Check Waiting Releases</string>
+    <string name="settings_auto_check_subtitle">Check TMDB every 12h in the background for new seasons &amp; sequels.</string>
+    <string name="settings_push_title">Release Push Notifications</string>
+    <string name="settings_push_subtitle">Send a local notification when a Waiting show or sequel drops.</string>
+    <string name="settings_specials_title">Include Specials (Season 0)</string>
+    <string name="settings_specials_subtitle">Include OVAs and special episodes when loading TV details.</string>
+    <string name="settings_preview_alert">Preview Alert</string>
+    <string name="settings_add_widget">Add Widget</string>
+    <string name="settings_alert_time_title">Air-Day Calendar Alert Time</string>
+    <string name="settings_alert_time_subtitle">Armed calendar reminders fire on the air date at this local time.</string>
+    <string name="settings_alert_time_custom">Custom…</string>
+    <string name="settings_test_reminder_running">Running Scheduled Check…</string>
+    <string name="settings_test_reminder">Test Air-Day Reminder</string>
+    <string name="settings_test_reminder_armed">Test Air-Day Reminder (%1$d armed)</string>
+    <string name="settings_region_title">Streaming Availability Region</string>
+    <string name="settings_region_auto">Auto (Detected: %1$s)</string>
+    <string name="settings_section_backup">Cloud Backup &amp; Encryption</string>
+    <string name="settings_backup_connected_title">Google Drive Sync &amp; History</string>
+    <string name="settings_backup_setup_title">Set Up Google Drive Backup</string>
+    <string name="settings_backup_last">Last backup: %1$s • %2$d titles</string>
+    <string name="settings_backup_subtitle">Manage sync, backup history, and passphrase encryption</string>
+    <string name="settings_backup_daily_wifi">Daily Wi-Fi</string>
+    <string name="settings_backup_manual">Manual</string>
+    <string name="settings_backup_encrypted">Encrypted Default</string>
+    <string name="settings_backup_json">SHA-256 JSON</string>
+    <plurals name="settings_backup_snapshots">
+        <item quantity="one">%1$d snapshot</item>
+        <item quantity="other">%1$d snapshots</item>
+    </plurals>
+    <string name="settings_open_backup_cd">Open Cloud Backup Settings</string>
+    <string name="settings_section_account">Cloud Sync Account</string>
+    <string name="settings_signed_in_google">Signed in with Google</string>
+    <string name="settings_account_subtitle">Real-time sync active with offline cache enabled.</string>
+    <string name="settings_sign_out">Sign Out</string>
+    <string name="settings_pick_time_title">Pick Air-Day Alert Time</string>
+    <string name="settings_save_time">Save Time</string>
+    <string name="settings_pin_dialog_title">Change 4-Digit PIN</string>
+    <string name="settings_pin_new_label">New 4-digit PIN</string>
+    <string name="settings_pin_confirm_label">Confirm PIN</string>
+    <string name="settings_pin_error_length">PIN must be 4 digits</string>
+    <string name="settings_pin_error_mismatch">PINs do not match</string>
+    <string name="settings_pin_update">Update PIN</string>
+    <string name="settings_theme_active_cd">%1$s active</string>
+    <string name="settings_region_dialog_title">Streaming Region</string>
+    <string name="settings_region_dialog_subtitle">Used for TMDB Where to Stream providers (Auto: %1$s)</string>
+    <string name="settings_region_selected_cd">%1$s selected</string>
+    <string name="settings_region_select_cd">Select %1$s</string>
+
+    <!-- Hardened PIN Lock & Setup -->
+    <string name="pin_unlock_title">Unlock WatchVault</string>
+    <string name="pin_enter_prompt">Enter your 4-digit vault PIN</string>
+    <string name="pin_incorrect_retry">Incorrect PIN. %1$d tries left before cooldown.</string>
+    <string name="pin_incorrect_retry_one">Incorrect PIN. 1 try left before cooldown.</string>
+    <string name="pin_lockout_banner">Too many attempts. Try again in %1$s.</string>
+    <string name="pin_reset_google">Reset PIN with Google</string>
+    <string name="pin_reset_google_verifying">Verifying Google account…</string>
+    <string name="pin_reset_google_success">PIN cleared. Lock has been turned off.</string>
+    <string name="pin_reset_google_mismatch">Selected Google account does not match your signed-in account.</string>
+    <string name="pin_create_dialog_title">Create 4-Digit PIN</string>
+    <string name="pin_create_dialog_subtitle">Choose a PIN you will remember. It is stored securely on this device as a salted hash.</string>
+    <string name="pin_create_confirm_button">Enable Lock</string>
+    <string name="pin_set_prompt_needed">Set a PIN first to enable launch lock.</string>
+    <string name="pin_status_configured">PIN configured (stored as salted hash)</string>
+    <string name="pin_status_not_set">No PIN set — lock is off until you create one</string>
+    <string name="settings_set_pin">Set PIN</string>
+    <string name="settings_remove_pin">Remove PIN</string>
+    <string name="settings_biometric_requires_pin">Create a 4-digit PIN first to use biometric unlock.</string>
+
+    <!-- Account Deletion (Google Play Compliance) -->
+    <string name="account_delete_button">Delete Account</string>
+    <string name="account_delete_dialog_title">Delete WatchVault Account?</string>
+    <string name="account_delete_dialog_body">This permanently removes your cloud library (%1$d titles), synced preferences, local reminders, PIN, widget cache, and Google-linked WatchVault account.</string>
+    <string name="account_delete_drive_checkbox">Also delete WatchVault backups from Google Drive</string>
+    <string name="account_delete_drive_count_hint">Deletes all saved snapshots in your private WatchVault Drive folder.</string>
+    <string name="account_delete_confirm_hint">Type DELETE to confirm</string>
+    <string name="account_delete_confirm_placeholder">DELETE</string>
+    <string name="account_delete_confirm_button">Delete Permanently</string>
+    <string name="account_delete_step_drive">Deleting Google Drive backups…</string>
+    <string name="account_delete_step_reauth">Confirming your Google identity…</string>
+    <string name="account_delete_step_cloud">Deleting cloud library &amp; preferences…</string>
+    <string name="account_delete_step_auth">Deleting account…</string>
+    <string name="account_delete_step_local">Clearing device data…</string>
+    <string name="account_delete_drive_failed_title">Drive Backup Cleanup Failed</string>
+    <string name="account_delete_drive_failed_body">Could not delete your Google Drive backups: %1$s. You can retry Drive cleanup or continue deleting your account and keep the Drive files.</string>
+    <string name="account_delete_continue_without_drive">Continue Without Drive</string>
+    <string name="account_delete_retry">Retry</string>
+    <string name="account_delete_done">Account and cloud data deleted.</string>
+
+    <!-- TMDB Attribution -->
+    <string name="tmdb_section_title">About &amp; Credits</string>
+    <string name="tmdb_attribution_notice">This product uses the TMDB API but is not endorsed or certified by TMDB.</string>
+    <string name="tmdb_badge_cd">TMDB logo</string>
+    <string name="tmdb_open_link_hint">Data &amp; artwork provided by The Movie Database (TMDB)</string>
+
+    <!-- Watching Tab Onboarding Hints -->
+    <string name="onboarding_add_first_title_cta">Add Your First Title</string>
+    <string name="onboarding_log_ep_title">Quick tip: Log episodes in one tap</string>
+    <string name="onboarding_log_ep_body">Tap +1 Ep on any show card below to track progress, roll into the next season, and save your spot automatically.</string>
+    <string name="onboarding_got_it">Got it</string>
 </resources>

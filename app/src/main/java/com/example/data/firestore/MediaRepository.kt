@@ -1246,4 +1246,33 @@ class MediaRepository(
             Result.failure(e)
         }
     }
+
+    /**
+     * Permanently deletes all cloud library items and synced preferences owned by [userId].
+     * Called before deleting the Firebase Auth user so owner-only Firestore rules stay satisfied.
+     */
+    suspend fun deleteAllUserData(userId: String): Result<Int> {
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Signed-in user changed; refusing cross-user deletion." }
+
+            val col = itemsCollection(uid)
+            val snapshot = col.get().await()
+            val docRefs = snapshot.documents.map { it.reference }
+
+            docRefs.chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { ref -> batch.delete(ref) }
+                batch.commit().await()
+            }
+
+            prefsDocument(uid).delete().await()
+            Result.success(docRefs.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/$userId/media_items")
+            Result.failure(e)
+        }
+    }
 }

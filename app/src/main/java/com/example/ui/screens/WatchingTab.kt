@@ -1,21 +1,33 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,15 +35,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.model.MediaBucket
 import com.example.model.MediaCategory
 import com.example.model.MediaItem
 import com.example.ui.VaultSortOption
+import com.example.ui.components.GlassSurface
 import com.example.ui.components.MediaCard
 import com.example.ui.components.ResetFiltersPrompt
 import com.example.ui.components.VaultFilterSortBar
 import com.example.ui.components.filterAndSortMediaItems
+import com.example.ui.components.glassSpecularBorder
+import com.example.ui.theme.VaultCrimson
+import com.example.ui.theme.VaultIndigo
+import com.example.ui.theme.VaultIndigoSoft
 import com.example.ui.theme.VaultTextMuted
 import com.example.ui.theme.VaultTextPrimary
 import com.example.ui.theme.VaultTextSecondary
@@ -44,6 +65,9 @@ fun WatchingTab(
     selectedPlaylist: String? = null,
     availablePlaylists: List<String> = emptyList(),
     selectedItemIds: Set<String>,
+    showLogEpHint: Boolean = false,
+    onOpenAddTitle: (() -> Unit)? = null,
+    onDismissLogEpHint: () -> Unit = {},
     onToggleSelection: (String) -> Unit,
     onSelectCategory: (MediaCategory?) -> Unit,
     onSelectPlaylist: (String?) -> Unit = {},
@@ -114,26 +138,118 @@ fun WatchingTab(
         if (filtered.isEmpty()) {
             EmptyBucketState(
                 icon = Icons.Filled.PlayCircleOutline,
-                title = if (hasActiveFilters) "No Matching Titles" else "Nothing in Watching",
-                subtitle = if (hasActiveFilters) {
-                    "No currently watching titles match your active filters."
-                } else {
-                    "Tap the search bar above to add a show, anime, or movie you're currently watching."
-                },
-                action = if (hasActiveFilters) {
-                    {
-                        ResetFiltersPrompt(
-                            onResetFilters = {
-                                onSelectCategory(null)
-                                onSelectPlaylist(null)
-                                selectedSourceTag = null
-                                searchQuery = ""
-                            }
-                        )
+                title = stringResource(
+                    if (hasActiveFilters) R.string.tab_watching_empty_filtered_title
+                    else R.string.tab_watching_empty_title
+                ),
+                subtitle = stringResource(
+                    if (hasActiveFilters) R.string.tab_watching_empty_filtered_subtitle
+                    else R.string.tab_watching_empty_subtitle
+                ),
+                action = when {
+                    hasActiveFilters -> {
+                        {
+                            ResetFiltersPrompt(
+                                onResetFilters = {
+                                    onSelectCategory(null)
+                                    onSelectPlaylist(null)
+                                    selectedSourceTag = null
+                                    searchQuery = ""
+                                }
+                            )
+                        }
                     }
-                } else null
+                    onOpenAddTitle != null -> {
+                        {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Button(
+                                onClick = onOpenAddTitle,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("onboarding_add_first_title_button"),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = VaultCrimson,
+                                    contentColor = VaultTextPrimary
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.onboarding_add_first_title_cta),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                    else -> null
+                }
             )
         } else {
+            AnimatedVisibility(
+                visible = showLogEpHint && !selectionMode,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                GlassSurface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("onboarding_log_ep_hint_card"),
+                    shape = RoundedCornerShape(14.dp),
+                    elevated = true,
+                    tintColor = VaultIndigo.copy(alpha = 0.22f),
+                    borderOverride = glassSpecularBorder(width = 1.dp, accentGlow = VaultIndigo.copy(alpha = 0.55f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lightbulb,
+                            contentDescription = null,
+                            tint = VaultIndigoSoft,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.onboarding_log_ep_title),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = VaultTextPrimary
+                            )
+                            Text(
+                                text = stringResource(R.string.onboarding_log_ep_body),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VaultTextSecondary
+                            )
+                        }
+                        TextButton(
+                            onClick = onDismissLogEpHint,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("onboarding_log_ep_got_it")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.onboarding_got_it),
+                                color = VaultIndigoSoft,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(

@@ -30,9 +30,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.model.MediaItem
 import com.example.ui.theme.VaultAmber
 import com.example.ui.theme.VaultCrimson
@@ -51,14 +54,16 @@ fun QuickRateDialog(
     var selectedRating by remember(item.id) { mutableIntStateOf(item.personalRating.coerceIn(0, 5)) }
     var noteText by remember(item.id) { mutableStateOf(item.personalReview) }
 
-    val ratingCaption = when (selectedRating) {
-        1 -> "Not for me"
-        2 -> "It was okay"
-        3 -> "Solid watch"
-        4 -> "Really enjoyed it"
-        5 -> "All-time favorite!"
-        else -> "Tap a star to rate"
-    }
+    val ratingCaption = stringResource(
+        when (selectedRating) {
+            1 -> R.string.quick_rate_caption_1
+            2 -> R.string.quick_rate_caption_2
+            3 -> R.string.quick_rate_caption_3
+            4 -> R.string.quick_rate_caption_4
+            5 -> R.string.quick_rate_caption_5
+            else -> R.string.quick_rate_caption_0
+        }
+    )
 
     AlertDialog(
         onDismissRequest = onSkip,
@@ -66,7 +71,7 @@ fun QuickRateDialog(
         modifier = Modifier.testTag("quick_rate_dialog"),
         title = {
             Text(
-                text = "How was it?",
+                text = stringResource(R.string.quick_rate_title),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 color = VaultTextPrimary
@@ -99,7 +104,7 @@ fun QuickRateDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Moved to Watched History",
+                            text = stringResource(R.string.quick_rate_moved_subtitle),
                             style = MaterialTheme.typography.labelSmall,
                             color = VaultEmerald
                         )
@@ -123,7 +128,11 @@ fun QuickRateDialog(
                             ) {
                                 Icon(
                                     imageVector = if (isFilled) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                                    contentDescription = "Rate $star star${if (star == 1) "" else "s"}",
+                                    contentDescription = pluralStringResource(
+                                        R.plurals.quick_rate_star_cd,
+                                        star,
+                                        star
+                                    ),
                                     tint = if (isFilled) VaultAmber else VaultTextMuted,
                                     modifier = Modifier.size(34.dp)
                                 )
@@ -140,8 +149,8 @@ fun QuickRateDialog(
                 OutlinedTextField(
                     value = noteText,
                     onValueChange = { if (it.length <= 300) noteText = it },
-                    label = { Text("Quick note (optional)") },
-                    placeholder = { Text("Best scene, ending thoughts…") },
+                    label = { Text(stringResource(R.string.quick_rate_note_label)) },
+                    placeholder = { Text(stringResource(R.string.quick_rate_note_placeholder)) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -170,7 +179,7 @@ fun QuickRateDialog(
                     .height(48.dp)
                     .testTag("quick_rate_save_button")
             ) {
-                Text("Save Rating")
+                Text(stringResource(R.string.quick_rate_save))
             }
         },
         dismissButton = {
@@ -180,7 +189,7 @@ fun QuickRateDialog(
                     .height(48.dp)
                     .testTag("quick_rate_skip_button")
             ) {
-                Text("Skip", color = VaultTextSecondary)
+                Text(stringResource(R.string.common_skip), color = VaultTextSecondary)
             }
         }
     )

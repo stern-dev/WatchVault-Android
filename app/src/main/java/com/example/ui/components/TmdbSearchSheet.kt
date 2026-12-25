@@ -69,6 +69,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.data.tmdb.TmdbBrowseGenre
 import com.example.data.tmdb.TmdbBrowseMediaFilter
 import com.example.data.tmdb.TmdbDiscoveryCatalog
@@ -236,6 +243,7 @@ fun TmdbSearchOverlay(
                 }
             }
 
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (searchState.isSearching) {
                 Box(
                     modifier = Modifier
@@ -324,6 +332,37 @@ fun TmdbSearchOverlay(
                         )
                     }
                 }
+            }
+            }
+            val footerContext = LocalContext.current
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        runCatching {
+                            footerContext.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://www.themoviedb.org/"))
+                            )
+                        }
+                    }
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .testTag("search_tmdb_attribution"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_tmdb_badge),
+                    contentDescription = stringResource(R.string.tmdb_badge_cd),
+                    modifier = Modifier.height(12.dp)
+                )
+                Text(
+                    text = stringResource(R.string.tmdb_attribution_notice),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VaultTextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }

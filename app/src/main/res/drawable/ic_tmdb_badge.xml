@@ -1,0 +1,33 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="76dp"
+    android:height="16dp"
+    android:viewportWidth="152"
+    android:viewportHeight="32">
+    <!-- Official-palette TMDB short horizontal badge mark -->
+    <path
+        android:fillColor="#0D253F"
+        android:pathData="M6,0H146A6,6 0 0 1 152,6V26A6,6 0 0 1 146,32H6A6,6 0 0 1 0,26V6A6,6 0 0 1 6,0Z" />
+    <!-- Iconic cyan-to-teal accent bar -->
+    <path
+        android:fillColor="#01B4E4"
+        android:pathData="M11,10H33A6,6 0 0 1 39,16A6,6 0 0 1 33,22H11A6,6 0 0 1 5,16A6,6 0 0 1 11,10Z" />
+    <path
+        android:fillColor="#90CEA1"
+        android:pathData="M16,10H33A6,6 0 0 1 39,16A6,6 0 0 1 33,22H16Z" />
+    <path
+        android:fillColor="#0D253F"
+        android:pathData="M24,13.5A2.5,2.5 0 1 1 24,18.5A2.5,2.5 0 1 1 24,13.5Z" />
+    <!-- Clean geometric TMDB glyphs -->
+    <path
+        android:fillColor="#90CEA1"
+        android:pathData="M50,9H66V12.2H59.8V23H56.2V12.2H50V9Z" />
+    <path
+        android:fillColor="#01B4E4"
+        android:pathData="M71,9H75.2L80.2,17.4L85.2,9H89.4V23H86V14.1L81.2,22H79.2L74.4,14.1V23H71V9Z" />
+    <path
+        android:fillColor="#90CEA1"
+        android:pathData="M96,9H103.5C108.2,9 111.5,11.7 111.5,16C111.5,20.3 108.2,23 103.5,23H96V9ZM99.5,12.2V19.8H103.4C106.1,19.8 107.8,18.4 107.8,16C107.8,13.6 106.1,12.2 103.4,12.2H99.5Z" />
+    <path
+        android:fillColor="#01B4E4"
+        android:pathData="M117,9H124.8C128.2,9 130.2,10.5 130.2,12.8C130.2,14.3 129.2,15.3 127.6,15.7C129.6,16.1 130.8,17.4 130.8,19.2C130.8,21.5 128.6,23 125.1,23H117V9ZM120.4,12V14.7H124.2C125.8,14.7 126.7,14.2 126.7,13.3C126.7,12.4 125.8,12 124.2,12H120.4ZM120.4,17.2V20H124.5C126.3,20 127.2,19.5 127.2,18.6C127.2,17.7 126.3,17.2 124.5,17.2H120.4Z" />
+</vector>

@@ -20,6 +20,10 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    val tmdbProxyUrl = (System.getenv("TMDB_PROXY_BASE_URL")
+      ?: (project.findProperty("TMDB_PROXY_BASE_URL") as? String)
+      ?: "").trim().replace("\"", "").replace("\\", "")
+    buildConfigField("String", "TMDB_PROXY_BASE_URL", "\"$tmdbProxyUrl\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -43,7 +47,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.

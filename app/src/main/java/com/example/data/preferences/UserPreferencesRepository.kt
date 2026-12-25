@@ -23,9 +23,17 @@ class UserPreferencesRepository(private val context: Context) {
         get() = context.applicationContext
 
     private object Keys {
-        val PIN_CODE = stringPreferencesKey("pin_code")
+        val LEGACY_PIN_CODE = stringPreferencesKey("pin_code")
+        val PIN_HASH = stringPreferencesKey("pin_hash")
+        val PIN_SALT = stringPreferencesKey("pin_salt")
+        val PIN_HASH_ITERATIONS = intPreferencesKey("pin_hash_iterations")
         val PIN_LOCK_ENABLED = booleanPreferencesKey("pin_lock_enabled")
+        val PIN_FAILED_ATTEMPTS = intPreferencesKey("pin_failed_attempts")
+        val PIN_LOCKOUT_UNTIL_MILLIS = longPreferencesKey("pin_lockout_until_millis")
+        val PIN_LOCKOUT_TIER = intPreferencesKey("pin_lockout_tier")
         val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
+        val ONBOARDING_ADD_HINT_DISMISSED = booleanPreferencesKey("onboarding_add_hint_dismissed")
+        val ONBOARDING_LOG_EP_HINT_DISMISSED = booleanPreferencesKey("onboarding_log_ep_hint_dismissed")
         val APP_THEME = stringPreferencesKey("app_theme_preset")
         val STREAMING_REGION = stringPreferencesKey("streaming_region")
         val RELEASE_NOTIFICATIONS_ENABLED = booleanPreferencesKey("release_notifications_enabled")
@@ -46,16 +54,44 @@ class UserPreferencesRepository(private val context: Context) {
         val PREFERRED_WRAPPED_THEME = stringPreferencesKey("preferred_wrapped_theme")
     }
 
-    val pinCode: Flow<String> = context.watchVaultDataStore.data.map { prefs ->
-        prefs[Keys.PIN_CODE]?.takeIf { it.length == 4 } ?: DEFAULT_PIN
+    val hasPinConfigured: Flow<Boolean> = context.watchVaultDataStore.data.map { prefs ->
+        !prefs[Keys.PIN_HASH].isNullOrBlank() && !prefs[Keys.PIN_SALT].isNullOrBlank()
+    }
+
+    val pinHashRecord: Flow<PinHashRecord?> = context.watchVaultDataStore.data.map { prefs ->
+        val hash = prefs[Keys.PIN_HASH]
+        val salt = prefs[Keys.PIN_SALT]
+        val iterations = prefs[Keys.PIN_HASH_ITERATIONS] ?: PinSecurityHelper.DEFAULT_ITERATIONS
+        if (!hash.isNullOrBlank() && !salt.isNullOrBlank()) {
+            PinHashRecord(hashBase64 = hash, saltBase64 = salt, iterations = iterations)
+        } else {
+            null
+        }
     }
 
     val pinLockEnabled: Flow<Boolean> = context.watchVaultDataStore.data.map { prefs ->
-        prefs[Keys.PIN_LOCK_ENABLED] ?: true
+        val hasHash = !prefs[Keys.PIN_HASH].isNullOrBlank() && !prefs[Keys.PIN_SALT].isNullOrBlank()
+        (prefs[Keys.PIN_LOCK_ENABLED] ?: false) && hasHash
+    }
+
+    val pinLockoutState: Flow<PinLockoutState> = context.watchVaultDataStore.data.map { prefs ->
+        PinLockoutState(
+            failedAttempts = (prefs[Keys.PIN_FAILED_ATTEMPTS] ?: 0).coerceAtLeast(0),
+            lockoutUntilMillis = (prefs[Keys.PIN_LOCKOUT_UNTIL_MILLIS] ?: 0L).coerceAtLeast(0L),
+            lockoutTier = (prefs[Keys.PIN_LOCKOUT_TIER] ?: 0).coerceAtLeast(0)
+        )
     }
 
     val biometricEnabled: Flow<Boolean> = context.watchVaultDataStore.data.map { prefs ->
         prefs[Keys.BIOMETRIC_ENABLED] ?: true
+    }
+
+    val onboardingAddHintDismissed: Flow<Boolean> = context.watchVaultDataStore.data.map { prefs ->
+        prefs[Keys.ONBOARDING_ADD_HINT_DISMISSED] ?: false
+    }
+
+    val onboardingLogEpHintDismissed: Flow<Boolean> = context.watchVaultDataStore.data.map { prefs ->
+        prefs[Keys.ONBOARDING_LOG_EP_HINT_DISMISSED] ?: false
     }
 
     val themePreset: Flow<VaultThemePreset> = context.watchVaultDataStore.data.map { prefs ->
@@ -127,22 +163,131 @@ class UserPreferencesRepository(private val context: Context) {
         prefs[Keys.PREFERRED_WRAPPED_THEME].orEmpty()
     }
 
-    suspend fun setPinCode(newPin: String) {
-        require(newPin.length == 4 && newPin.all { it.isDigit() }) { "PIN must be 4 digits" }
+    /**
+     * One-time migration away from legacy plaintext `pin_code`.
+     * Clears the insecure default `1234` and disables lock; migrates any custom 4-digit PIN
+     * into a salted PBKDF2-HMAC-SHA256 hash.
+     */
+    suspend fun migrateLegacyPinIfNeeded() {
+        val current = context.watchVaultDataStore.data.first()
+        val legacyPin = current[Keys.LEGACY_PIN_CODE]
+        val hasHash = !current[Keys.PIN_HASH].isNullOrBlank() && !current[Keys.PIN_SALT].isNullOrBlank()
+        if (legacyPin == null && hasHash) return
+
+        val recordToSave = if (!hasHash &&
+            legacyPin != null &&
+            legacyPin != LEGACY_DEFAULT_PIN &&
+            PinSecurityHelper.isValidPinFormat(legacyPin)
+        ) {
+            PinSecurityHelper.hashPin(legacyPin)
+        } else {
+            null
+        }
+
         context.watchVaultDataStore.edit { prefs ->
-            prefs[Keys.PIN_CODE] = newPin
+            prefs.remove(Keys.LEGACY_PIN_CODE)
+            if (recordToSave != null) {
+                prefs[Keys.PIN_HASH] = recordToSave.hashBase64
+                prefs[Keys.PIN_SALT] = recordToSave.saltBase64
+                prefs[Keys.PIN_HASH_ITERATIONS] = recordToSave.iterations
+            } else if (!hasHash && prefs[Keys.PIN_LOCK_ENABLED] == true) {
+                prefs[Keys.PIN_LOCK_ENABLED] = false
+            }
+        }
+    }
+
+    suspend fun setPinCode(newPin: String, enableLock: Boolean? = null) {
+        val hashed = PinSecurityHelper.hashPin(newPin)
+        context.watchVaultDataStore.edit { prefs ->
+            prefs.remove(Keys.LEGACY_PIN_CODE)
+            prefs[Keys.PIN_HASH] = hashed.hashBase64
+            prefs[Keys.PIN_SALT] = hashed.saltBase64
+            prefs[Keys.PIN_HASH_ITERATIONS] = hashed.iterations
+            prefs[Keys.PIN_FAILED_ATTEMPTS] = 0
+            prefs[Keys.PIN_LOCKOUT_UNTIL_MILLIS] = 0L
+            prefs[Keys.PIN_LOCKOUT_TIER] = 0
+            if (enableLock != null) {
+                prefs[Keys.PIN_LOCK_ENABLED] = enableLock
+            }
+        }
+    }
+
+    suspend fun verifyPin(candidatePin: String): Boolean {
+        val prefs = context.watchVaultDataStore.data.first()
+        val hash = prefs[Keys.PIN_HASH] ?: return false
+        val salt = prefs[Keys.PIN_SALT] ?: return false
+        val iterations = prefs[Keys.PIN_HASH_ITERATIONS] ?: PinSecurityHelper.DEFAULT_ITERATIONS
+        return PinSecurityHelper.verifyPin(
+            pin = candidatePin,
+            record = PinHashRecord(hashBase64 = hash, saltBase64 = salt, iterations = iterations)
+        )
+    }
+
+    suspend fun recordFailedPinAttempt(nowMillis: Long = System.currentTimeMillis()): PinLockoutState {
+        var updated = PinLockoutState()
+        context.watchVaultDataStore.edit { prefs ->
+            val current = PinLockoutState(
+                failedAttempts = (prefs[Keys.PIN_FAILED_ATTEMPTS] ?: 0).coerceAtLeast(0),
+                lockoutUntilMillis = (prefs[Keys.PIN_LOCKOUT_UNTIL_MILLIS] ?: 0L).coerceAtLeast(0L),
+                lockoutTier = (prefs[Keys.PIN_LOCKOUT_TIER] ?: 0).coerceAtLeast(0)
+            )
+            updated = PinSecurityHelper.computeFailedAttemptState(current, nowMillis)
+            prefs[Keys.PIN_FAILED_ATTEMPTS] = updated.failedAttempts
+            prefs[Keys.PIN_LOCKOUT_UNTIL_MILLIS] = updated.lockoutUntilMillis
+            prefs[Keys.PIN_LOCKOUT_TIER] = updated.lockoutTier
+        }
+        return updated
+    }
+
+    suspend fun resetPinLockout() {
+        context.watchVaultDataStore.edit { prefs ->
+            prefs[Keys.PIN_FAILED_ATTEMPTS] = 0
+            prefs[Keys.PIN_LOCKOUT_UNTIL_MILLIS] = 0L
+            prefs[Keys.PIN_LOCKOUT_TIER] = 0
+        }
+    }
+
+    suspend fun clearPinAndDisableLock() {
+        context.watchVaultDataStore.edit { prefs ->
+            prefs.remove(Keys.LEGACY_PIN_CODE)
+            prefs.remove(Keys.PIN_HASH)
+            prefs.remove(Keys.PIN_SALT)
+            prefs.remove(Keys.PIN_HASH_ITERATIONS)
+            prefs[Keys.PIN_LOCK_ENABLED] = false
+            prefs[Keys.PIN_FAILED_ATTEMPTS] = 0
+            prefs[Keys.PIN_LOCKOUT_UNTIL_MILLIS] = 0L
+            prefs[Keys.PIN_LOCKOUT_TIER] = 0
         }
     }
 
     suspend fun setPinLockEnabled(enabled: Boolean) {
         context.watchVaultDataStore.edit { prefs ->
-            prefs[Keys.PIN_LOCK_ENABLED] = enabled
+            val hasHash = !prefs[Keys.PIN_HASH].isNullOrBlank() && !prefs[Keys.PIN_SALT].isNullOrBlank()
+            prefs[Keys.PIN_LOCK_ENABLED] = enabled && hasHash
         }
     }
 
     suspend fun setBiometricEnabled(enabled: Boolean) {
         context.watchVaultDataStore.edit { prefs ->
             prefs[Keys.BIOMETRIC_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setOnboardingAddHintDismissed(dismissed: Boolean) {
+        context.watchVaultDataStore.edit { prefs ->
+            prefs[Keys.ONBOARDING_ADD_HINT_DISMISSED] = dismissed
+        }
+    }
+
+    suspend fun setOnboardingLogEpHintDismissed(dismissed: Boolean) {
+        context.watchVaultDataStore.edit { prefs ->
+            prefs[Keys.ONBOARDING_LOG_EP_HINT_DISMISSED] = dismissed
+        }
+    }
+
+    suspend fun clearAllForAccountDeletion() {
+        context.watchVaultDataStore.edit { prefs ->
+            prefs.clear()
         }
     }
 
@@ -300,7 +445,7 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     companion object {
-        const val DEFAULT_PIN = "1234"
+        private const val LEGACY_DEFAULT_PIN = "1234"
         const val DEFAULT_REMINDER_HOUR = 9
         const val DEFAULT_REMINDER_MINUTE = 0
         const val DEFAULT_RETENTION_LIMIT = 10

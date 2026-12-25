@@ -249,41 +249,96 @@ data class TmdbRichDetailInfo(
 )
 
 class TmdbService(
-    private val apiKeyProvider: () -> String = { BuildConfig.TMDB_API_KEY }
+    private val apiKeyProvider: () -> String = { BuildConfig.TMDB_API_KEY },
+    private val proxyBaseUrlProvider: () -> String = { BuildConfig.TMDB_PROXY_BASE_URL }
 ) {
+    private val resolvedProxyBaseUrl: String? by lazy {
+        normalizeProxyBaseUrl(proxyBaseUrlProvider())
+    }
+
     private val api: TmdbApi by lazy {
-        val logging = HttpLoggingInterceptor().apply {
+        val logging = HttpLoggingInterceptor { message ->
+            android.util.Log.d("TmdbHttp", redactApiKeyInLog(message))
+        }.apply {
             level = if (BuildConfig.DEBUG) {
                 HttpLoggingInterceptor.Level.BASIC
             } else {
                 HttpLoggingInterceptor.Level.NONE
             }
         }
+        val usingProxy = resolvedProxyBaseUrl != null
         val client = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
+            .apply {
+                if (usingProxy) {
+                    // Proxy holds the real TMDB API key server-side; never transmit client keys
+                    addInterceptor { chain ->
+                        val original = chain.request()
+                        val cleanedUrl = original.url.newBuilder()
+                            .removeAllQueryParameters("api_key")
+                            .build()
+                        chain.proceed(original.newBuilder().url(cleanedUrl).build())
+                    }
+                }
+            }
             .addInterceptor(logging)
             .build()
 
+        val baseUrl = resolvedProxyBaseUrl ?: DEFAULT_TMDB_BASE_URL
         Retrofit.Builder()
-            .baseUrl("https://api.themoviedb.org/3/")
+            .baseUrl(baseUrl)
             .client(client)
             .addConverterFactory(MoshiConverterFactory.create())
             .build()
             .create(TmdbApi::class.java)
     }
 
+    fun isUsingProxy(): Boolean = resolvedProxyBaseUrl != null
+
     fun isApiKeyConfigured(): Boolean {
+        if (resolvedProxyBaseUrl != null) return true
         val key = apiKeyProvider().trim()
         return key.isNotEmpty() && key != "YOUR_TMDB_API_KEY"
     }
 
     private fun requireApiKey(): String {
+        if (resolvedProxyBaseUrl != null) return ""
         val key = apiKeyProvider().trim()
         check(key.isNotEmpty() && key != "YOUR_TMDB_API_KEY") {
-            "TMDB_API_KEY is not configured. Add it in the AI Studio Secrets panel."
+            "TMDB_API_KEY is not configured. Add TMDB_PROXY_BASE_URL or TMDB_API_KEY in Secrets."
         }
         return key
+    }
+
+    companion object {
+        const val DEFAULT_TMDB_BASE_URL = "https://api.themoviedb.org/3/"
+        private val API_KEY_LOG_REGEX = Regex("""([?&]api_key=)[^&\s]+""", RegexOption.IGNORE_CASE)
+
+        /**
+         * Validates and normalizes an optional TMDB proxy base URL.
+         * Only strict HTTPS URLs with a valid host and no embedded userinfo are accepted.
+         */
+        fun normalizeProxyBaseUrl(rawUrl: String): String? {
+            val trimmed = rawUrl.trim()
+            if (trimmed.isEmpty()) return null
+            val uri = try {
+                java.net.URI(trimmed)
+            } catch (_: Exception) {
+                return null
+            }
+            if (!uri.scheme.equals("https", ignoreCase = true)) return null
+            if (uri.host.isNullOrBlank()) return null
+            if (!uri.userInfo.isNullOrBlank()) return null
+            if (!uri.query.isNullOrBlank() || !uri.fragment.isNullOrBlank()) return null
+            return if (trimmed.endsWith("/")) trimmed else "$trimmed/"
+        }
+
+        /**
+         * Redacts api_key query parameters before HTTP debug log output.
+         */
+        fun redactApiKeyInLog(message: String): String =
+            API_KEY_LOG_REGEX.replace(message, "$1REDACTED")
     }
 
     suspend fun searchMulti(query: String): Result<List<TmdbSearchCandidate>> = runCatching {
