@@ -84,6 +84,8 @@ fun WaitingTab(
     reminderMinute: Int = 0,
     dayBeforeReminderEnabled: Boolean = false,
     selectedItemIds: Set<String>,
+    activeDetailItemId: String? = null,
+    compactDensity: Boolean = false,
     allVaultItems: List<MediaItem> = emptyList(),
     sharedSearchQuery: String? = null,
     onSharedSearchQueryChange: ((String) -> Unit)? = null,
@@ -524,6 +526,8 @@ fun WaitingTab(
                         onMoveToWatchingFromWaiting = { onMoveToWatching(item) },
                         selectionMode = selectionMode,
                         isSelected = selectedItemIds.contains(item.id),
+                        isActiveDetail = activeDetailItemId == item.id,
+                        compactDensity = compactDensity,
                         onToggleSelect = { onToggleSelection(item.id) },
                         onLongPress = { onToggleSelection(item.id) }
                     )

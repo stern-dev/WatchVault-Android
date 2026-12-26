@@ -155,6 +155,13 @@ class WatchVaultViewModel(
     val yearlyWatchGoals: StateFlow<Map<Int, Pair<Int, Int>>> = preferencesRepository.yearlyWatchGoals
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
 
+    val splitPaneRatio: StateFlow<Float> = preferencesRepository.splitPaneRatio
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            UserPreferencesRepository.DEFAULT_SPLIT_PANE_RATIO
+        )
+
     val sourceTags: StateFlow<List<String>> = syncedPreferences
         .map { it.sourceTags.ifEmpty { SyncedPreferences.DEFAULT_TAGS } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), SyncedPreferences.DEFAULT_TAGS)
@@ -328,6 +335,12 @@ class WatchVaultViewModel(
     // --- Discovery, Search, Rich Detail & AI Picks ---
     fun onSearchQueryChanged(query: String) = discoveryController.onSearchQueryChanged(query)
     fun submitSearchNow() = discoveryController.submitSearchNow()
+    fun prefillSearchFromDrop(query: String) {
+        discoveryController.onSearchQueryChanged(query)
+        if (query.isNotBlank()) {
+            discoveryController.submitSearchNow()
+        }
+    }
     fun selectSearchCandidate(candidate: TmdbSearchCandidate) = discoveryController.selectSearchCandidate(candidate)
     fun dismissCandidateConfiguration() = discoveryController.dismissCandidateConfiguration()
     fun clearSearch() = discoveryController.clearSearch()
@@ -434,6 +447,12 @@ class WatchVaultViewModel(
     fun setYearlyWatchGoals(year: Int, movieGoal: Int, seriesGoal: Int) {
         viewModelScope.launch {
             preferencesRepository.setYearlyWatchGoals(year, movieGoal, seriesGoal)
+        }
+    }
+
+    fun setSplitPaneRatio(ratio: Float) {
+        viewModelScope.launch {
+            preferencesRepository.setSplitPaneRatio(ratio)
         }
     }
 

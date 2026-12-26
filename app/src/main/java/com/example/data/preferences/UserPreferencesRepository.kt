@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -53,6 +54,7 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_SEEN_WRAPPED_YEAR = intPreferencesKey("last_seen_wrapped_year")
         val PREFERRED_WRAPPED_THEME = stringPreferencesKey("preferred_wrapped_theme")
         val YEARLY_WATCH_GOALS_JSON = stringPreferencesKey("yearly_watch_goals_json")
+        val SPLIT_PANE_RATIO = floatPreferencesKey("split_pane_ratio")
     }
 
     val hasPinConfigured: Flow<Boolean> = context.watchVaultDataStore.data.map { prefs ->
@@ -494,8 +496,23 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    val splitPaneRatio: Flow<Float> = context.watchVaultDataStore.data.map { prefs ->
+        (prefs[Keys.SPLIT_PANE_RATIO] ?: DEFAULT_SPLIT_PANE_RATIO)
+            .coerceIn(MIN_SPLIT_PANE_RATIO, MAX_SPLIT_PANE_RATIO)
+    }
+
+    suspend fun setSplitPaneRatio(ratio: Float) {
+        val safe = ratio.coerceIn(MIN_SPLIT_PANE_RATIO, MAX_SPLIT_PANE_RATIO)
+        context.watchVaultDataStore.edit { prefs ->
+            prefs[Keys.SPLIT_PANE_RATIO] = safe
+        }
+    }
+
     companion object {
         private const val LEGACY_DEFAULT_PIN = "1234"
+        const val DEFAULT_SPLIT_PANE_RATIO = 0.46f
+        const val MIN_SPLIT_PANE_RATIO = 0.34f
+        const val MAX_SPLIT_PANE_RATIO = 0.62f
         const val DEFAULT_REMINDER_HOUR = 9
         const val DEFAULT_REMINDER_MINUTE = 0
         const val DEFAULT_RETENTION_LIMIT = 10

@@ -68,6 +68,8 @@ fun WatchingTab(
     selectedPlaylist: String? = null,
     availablePlaylists: List<String> = emptyList(),
     selectedItemIds: Set<String>,
+    activeDetailItemId: String? = null,
+    compactDensity: Boolean = false,
     allVaultItems: List<MediaItem> = emptyList(),
     sharedSearchQuery: String? = null,
     onSharedSearchQueryChange: ((String) -> Unit)? = null,
@@ -317,6 +319,8 @@ fun WatchingTab(
                         onOpenEpisodePicker = { onOpenEpisodePicker(item) },
                         selectionMode = selectionMode,
                         isSelected = selectedItemIds.contains(item.id),
+                        isActiveDetail = activeDetailItemId == item.id,
+                        compactDensity = compactDensity,
                         onToggleSelect = { onToggleSelection(item.id) },
                         onLongPress = { onToggleSelection(item.id) }
                     )

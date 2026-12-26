@@ -27,6 +27,13 @@ import com.example.ui.CloudBackupUiState
 import com.example.ui.CombinedSyncStatus
 import com.example.ui.FirestoreSyncStatus
 import com.example.ui.VaultSortOption
+import com.example.ui.adaptive.DEFAULT_SPLIT_PANE_RATIO
+import com.example.ui.adaptive.FoldFeatureSnapshot
+import com.example.ui.adaptive.MAX_SPLIT_PANE_RATIO
+import com.example.ui.adaptive.MIN_SPLIT_PANE_RATIO
+import com.example.ui.adaptive.clampSplitRatio
+import com.example.ui.adaptive.computeAdaptiveLayoutSpec
+import com.example.ui.adaptive.extractSearchQueryFromDrop
 import com.example.ui.components.GoalPaceStatus
 import com.example.ui.components.RatingFilter
 import com.example.ui.components.ReminderGroup
@@ -1238,5 +1245,127 @@ class WatchVaultRobolectricTest {
         assertFalse(movieText.contains("Ignored fallback note"))
         assertFalse(movieText.contains("Progress:"))
         assertTrue(movieText.contains("https://www.themoviedb.org/movie/693134"))
+    }
+
+    @Test
+    fun `computeAdaptiveLayoutSpec resolves narrow split, short height IME, 720dp split, book and tabletop postures`() {
+        // Narrow OS split-screen (< 420dp width)
+        val narrow = computeAdaptiveLayoutSpec(
+            windowWidthDp = 360f,
+            windowHeightDp = 720f,
+            containerWidthPx = 1080,
+            containerHeightPx = 2160
+        )
+        assertTrue(narrow.isCompactWidth)
+        assertTrue(narrow.isCompactChrome)
+        assertFalse(narrow.isShortHeight)
+        assertFalse(narrow.useNavRail)
+        assertFalse(narrow.isSplitPane)
+        assertFalse(narrow.hideBottomBarForIme)
+
+        // Short landscape split with keyboard visible -> hides bottom bar
+        val shortIme = computeAdaptiveLayoutSpec(
+            windowWidthDp = 560f,
+            windowHeightDp = 460f,
+            containerWidthPx = 1680,
+            containerHeightPx = 1380,
+            isImeVisible = true
+        )
+        assertTrue(shortIme.isShortHeight)
+        assertTrue(shortIme.isCompactChrome)
+        assertTrue(shortIme.hideBottomBarForIme)
+        assertFalse(shortIme.useNavRail)
+
+        // 720dp wide triggers both nav rail and side-by-side split pane
+        val tablet720 = computeAdaptiveLayoutSpec(
+            windowWidthDp = 720f,
+            windowHeightDp = 900f,
+            containerWidthPx = 2160,
+            containerHeightPx = 2700
+        )
+        assertTrue(tablet720.useNavRail)
+        assertTrue(tablet720.isSplitPane)
+        assertFalse(tablet720.isCompactChrome)
+
+        // Book posture (vertical half-opened hinge) forces split pane and reports hinge ratio
+        val bookFold = FoldFeatureSnapshot(
+            isSeparating = true,
+            isVertical = true,
+            isHalfOpened = true,
+            isOccluding = true,
+            boundsLeftPx = 980,
+            boundsTopPx = 0,
+            boundsRightPx = 1020,
+            boundsBottomPx = 1800
+        )
+        val book = computeAdaptiveLayoutSpec(
+            windowWidthDp = 680f,
+            windowHeightDp = 600f,
+            containerWidthPx = 2000,
+            containerHeightPx = 1800,
+            foldFeature = bookFold
+        )
+        assertTrue(book.isSplitPane)
+        assertTrue(book.isBookPosture)
+        assertTrue(book.hasVerticalSeparatingHinge)
+        assertEquals(0.5f, book.verticalHingeSplitRatio!!, 0.01f)
+
+        // Tabletop posture (horizontal half-opened hinge) exposes top fraction for hero/trailer
+        val tabletopFold = FoldFeatureSnapshot(
+            isSeparating = true,
+            isVertical = false,
+            isHalfOpened = true,
+            isOccluding = false,
+            boundsLeftPx = 0,
+            boundsTopPx = 800,
+            boundsRightPx = 1800,
+            boundsBottomPx = 820
+        )
+        val tabletop = computeAdaptiveLayoutSpec(
+            windowWidthDp = 820f,
+            windowHeightDp = 680f,
+            containerWidthPx = 2460,
+            containerHeightPx = 2000,
+            foldFeature = tabletopFold
+        )
+        assertTrue(tabletop.isTabletopPosture)
+        assertFalse(tabletop.isBookPosture)
+        assertEquals(0.4f, tabletop.horizontalHingeTopFraction!!, 0.01f)
+    }
+
+    @Test
+    fun `clampSplitRatio enforces ratio bounds and 300dp minimum pane widths`() {
+        // Large tablet width honors configured 0.34..0.62 bounds
+        assertEquals(MIN_SPLIT_PANE_RATIO, clampSplitRatio(0.10f, availableWidthDp = 1200f), 0.001f)
+        assertEquals(MAX_SPLIT_PANE_RATIO, clampSplitRatio(0.90f, availableWidthDp = 1200f), 0.001f)
+        assertEquals(DEFAULT_SPLIT_PANE_RATIO, clampSplitRatio(DEFAULT_SPLIT_PANE_RATIO, availableWidthDp = 1000f), 0.001f)
+
+        // Tight 720dp width enforces >= 300dp per pane (~0.4167..0.5833)
+        val minAt720 = clampSplitRatio(0.30f, availableWidthDp = 720f)
+        val maxAt720 = clampSplitRatio(0.70f, availableWidthDp = 720f)
+        assertTrue(minAt720 >= 300f / 720f - 0.001f)
+        assertTrue(maxAt720 <= 1f - 300f / 720f + 0.001f)
+    }
+
+    @Test
+    fun `extractSearchQueryFromDrop parses titles, quotes, multiline shares, and TMDB URLs`() {
+        assertEquals("", extractSearchQueryFromDrop("   "))
+        assertEquals("Severance", extractSearchQueryFromDrop("  “Severance”  "))
+        assertEquals(
+            "Dune: Part Two",
+            extractSearchQueryFromDrop("Dune: Part Two\nhttps://www.themoviedb.org/movie/693134-dune-part-two")
+        )
+        assertEquals(
+            "dune part two",
+            extractSearchQueryFromDrop("https://www.themoviedb.org/movie/693134-dune-part-two")
+        )
+        assertEquals(
+            "Andor",
+            extractSearchQueryFromDrop("https://example.com/search?q=Andor&ref=share")
+        )
+        assertEquals(
+            "The Last of Us",
+            extractSearchQueryFromDrop("The   Last\tof  Us")
+        )
     }
 }

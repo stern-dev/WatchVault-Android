@@ -119,6 +119,8 @@ fun MediaCard(
     onRewatchClick: (() -> Unit)? = null,
     selectionMode: Boolean = false,
     isSelected: Boolean = false,
+    isActiveDetail: Boolean = false,
+    compactDensity: Boolean = false,
     onToggleSelect: (() -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -192,6 +194,8 @@ fun MediaCard(
     val borderOverride: BorderStroke? = when {
         isSelected ->
             glassSpecularBorder(width = 2.dp, accentGlow = VaultCrimson)
+        isActiveDetail ->
+            glassSpecularBorder(width = 2.dp, accentGlow = VaultCrimson.copy(alpha = 0.92f))
         bucket == MediaBucket.WAITING && item.hasNewUpdate ->
             BorderStroke(1.5.dp, Brush.linearGradient(listOf(VaultIndigoSoft, VaultCrimson)))
         bucket == MediaBucket.UP_NEXT && item.pinned ->
@@ -269,10 +273,14 @@ fun MediaCard(
                 )
                 .testTag("media_card_${item.tmdbId}"),
             shape = MaterialTheme.shapes.large,
-            tintColor = if (isSelected) VaultCrimson else null,
+            tintColor = when {
+                isSelected -> VaultCrimson
+                isActiveDetail -> VaultCrimson.copy(alpha = 0.65f)
+                else -> null
+            },
             borderOverride = borderOverride
         ) {
-            Column(modifier = Modifier.padding(14.dp)) {
+            Column(modifier = Modifier.padding(if (compactDensity) 10.dp else 14.dp)) {
             if (bucket == MediaBucket.WAITING && item.hasNewUpdate) {
                 GlassSurface(
                     shape = RoundedCornerShape(8.dp),
@@ -307,7 +315,7 @@ fun MediaCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compactDensity) 10.dp else 12.dp),
                 verticalAlignment = Alignment.Top
             ) {
                 PosterThumbnail(
@@ -315,8 +323,8 @@ fun MediaCard(
                     category = item.categoryEnum(),
                     title = item.title,
                     modifier = Modifier
-                        .width(78.dp)
-                        .height(114.dp)
+                        .width(if (compactDensity) 62.dp else 78.dp)
+                        .height(if (compactDensity) 92.dp else 114.dp)
                 )
 
                 Column(modifier = Modifier.weight(1f)) {

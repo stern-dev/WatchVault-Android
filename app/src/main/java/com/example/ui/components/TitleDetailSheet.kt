@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -175,6 +176,7 @@ fun TitleDetailContent(
     onSavePersonalFeedback: (rating: Int, review: String, seasonNotes: List<SeasonNote>) -> Unit,
     onOpenQuickEdit: () -> Unit,
     showEmbeddedClose: Boolean = false,
+    tabletopSplitFraction: Float? = null,
     onClose: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -235,37 +237,33 @@ fun TitleDetailContent(
         }
     }
 
-    Column(
-        modifier = modifier
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = if (showEmbeddedClose) 16.dp else 0.dp)
-            .padding(bottom = 28.dp)
-            .testTag("title_detail_sheet"),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        if (showEmbeddedClose) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "${item.bucketEnum().label} • Title Details",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = VaultIndigoSoft
-                )
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier.testTag("close_split_detail_button")
+    val isTabletop = tabletopSplitFraction != null && showEmbeddedClose
+
+    val heroBlock: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (showEmbeddedClose) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Close details pane",
-                        tint = VaultTextSecondary
+                    Text(
+                        text = "${item.bucketEnum().label} • Title Details",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = VaultIndigoSoft
                     )
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier.testTag("close_split_detail_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close details pane",
+                            tint = VaultTextSecondary
+                        )
+                    }
                 }
             }
-        }
             // Backdrop Hero OR Embedded YouTube Trailer Player
             Crossfade(
                 targetState = isTrailerPlaying && !trailerKey.isNullOrBlank(),
@@ -509,7 +507,11 @@ fun TitleDetailContent(
                     }
                 }
             }
+        }
+    }
 
+    val bodyBlock: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             // Action Buttons Row (Watch Trailer + Quick Edit)
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1152,4 +1154,57 @@ fun TitleDetailContent(
             }
         }
     }
+
+    if (isTabletop && tabletopSplitFraction != null) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .imePadding()
+                .testTag("title_detail_sheet_tabletop")
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(tabletopSplitFraction.coerceIn(0.28f, 0.65f))
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                heroBlock()
+            }
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = VaultIndigoSoft.copy(alpha = 0.28f)
+            )
+            Column(
+                modifier = Modifier
+                    .weight((1f - tabletopSplitFraction).coerceIn(0.35f, 0.72f))
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.split_tabletop_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VaultTextMuted
+                )
+                bodyBlock()
+            }
+        }
+    } else {
+        Column(
+            modifier = modifier
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = if (showEmbeddedClose) 16.dp else 0.dp)
+                .padding(bottom = 28.dp)
+                .testTag("title_detail_sheet"),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            heroBlock()
+            bodyBlock()
+        }
+    }
+}
 

@@ -412,4 +412,12 @@
     <string name="calendar_jump_next_drop">Jump to next drop (%1$s)</string>
     <string name="reminders_save_time">Save Time</string>
     <string name="episode_picker_not_started">Not Started (E00)</string>
+
+    <!-- Split-Screen & Multi-Window -->
+    <string name="split_resize_handle_cd">Drag to resize panes, double-tap to reset</string>
+    <string name="split_hinge_aligned_cd">Aligned to foldable hinge</string>
+    <string name="drag_drop_search_title">Drop title to search WatchVault</string>
+    <string name="drag_drop_search_subtitle">Release any movie title, show name, or link to look it up on TMDB</string>
+    <string name="toolbar_compact_search_cd">Search TMDB</string>
+    <string name="split_tabletop_hint">Details below the fold</string>
 </resources>

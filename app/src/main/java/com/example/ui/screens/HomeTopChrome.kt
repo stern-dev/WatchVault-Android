@@ -74,15 +74,20 @@ internal fun HomeTopChrome(
     onLongPressSyncSettings: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSearch: () -> Unit,
-    onOpenWaitingTab: () -> Unit
+    onOpenWaitingTab: () -> Unit,
+    isCompact: Boolean = false
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(frostedBarBrush(topAlpha = 0.78f, bottomAlpha = 0.42f))
             .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(
+                horizontal = if (isCompact) 12.dp else 16.dp,
+                vertical = if (isCompact) 6.dp else 10.dp
+            )
+            .testTag(if (isCompact) "home_top_chrome_compact" else "home_top_chrome_standard"),
+        verticalArrangement = Arrangement.spacedBy(if (isCompact) 6.dp else 10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -91,13 +96,13 @@ internal fun HomeTopChrome(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (isCompact) 8.dp else 10.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .size(if (isCompact) 30.dp else 34.dp)
+                        .clip(RoundedCornerShape(if (isCompact) 9.dp else 10.dp))
                         .background(Brush.linearGradient(listOf(VaultCrimson, VaultIndigo))),
                     contentAlignment = Alignment.Center
                 ) {
@@ -105,28 +110,42 @@ internal fun HomeTopChrome(
                         imageVector = Icons.Filled.PlayArrow,
                         contentDescription = null,
                         tint = VaultTextPrimary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(if (isCompact) 18.dp else 20.dp)
                     )
                 }
                 Column {
                     Text(
                         text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = if (isCompact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
                         color = VaultTextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = stringResource(R.string.toolbar_subtitle_counts, totalTrackedCount, watchedCount),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = VaultTextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (!isCompact) {
+                        Text(
+                            text = stringResource(R.string.toolbar_subtitle_counts, totalTrackedCount, watchedCount),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VaultTextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isCompact) {
+                    IconButton(
+                        onClick = onOpenSearch,
+                        modifier = Modifier.testTag("compact_search_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = stringResource(R.string.toolbar_compact_search_cd),
+                            tint = VaultCrimson
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onOpenTools,
                     modifier = Modifier.testTag("tools_menu_button")
@@ -156,33 +175,35 @@ internal fun HomeTopChrome(
             }
         }
 
-        GlassSurface(
-            onClick = onOpenSearch,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp)
-                .testTag("search_bar_trigger"),
-            shape = RoundedCornerShape(14.dp),
-            elevated = true
-        ) {
-            Row(
+        if (!isCompact) {
+            GlassSurface(
+                onClick = onOpenSearch,
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("search_bar_trigger"),
+                shape = RoundedCornerShape(14.dp),
+                elevated = true
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Search,
-                    contentDescription = stringResource(R.string.toolbar_search_cd),
-                    tint = VaultCrimson,
-                    modifier = Modifier.size(20.dp)
-                )
-                Text(
-                    text = stringResource(R.string.toolbar_search_placeholder),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = VaultTextSecondary
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = stringResource(R.string.toolbar_search_cd),
+                        tint = VaultCrimson,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.toolbar_search_placeholder),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = VaultTextSecondary
+                    )
+                }
             }
         }
 

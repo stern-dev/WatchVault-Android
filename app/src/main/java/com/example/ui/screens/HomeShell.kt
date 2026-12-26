@@ -1,17 +1,24 @@
 package com.example.ui.screens
 
+import android.content.ClipDescription
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,17 +34,25 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.mimeTypes
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -51,16 +66,24 @@ import com.example.model.MediaItem
 import com.example.ui.VaultEvent
 import com.example.ui.VaultUiState
 import com.example.ui.WatchVaultViewModel
+import com.example.ui.adaptive.DEFAULT_SPLIT_PANE_RATIO
+import com.example.ui.adaptive.clampSplitRatio
+import com.example.ui.adaptive.computeAdaptiveLayoutSpec
+import com.example.ui.adaptive.extractQueryFromClipData
+import com.example.ui.adaptive.findActivity
+import com.example.ui.adaptive.rememberFoldFeatureSnapshot
 import com.example.ui.components.AmbientGlassBackdrop
 import com.example.ui.components.BatchSelectionBar
+import com.example.ui.components.DragDropOverlayScrim
+import com.example.ui.components.ResizableSplitDivider
 import com.example.ui.components.TitleDetailContent
 import com.example.ui.components.TitleDetailSheet
 import com.example.ui.theme.VaultCrimson
-import com.example.ui.theme.VaultGlassSpecularStart
 import com.example.ui.theme.VaultTextPrimary
 import com.example.ui.theme.VaultTextSecondary
 import com.google.firebase.Timestamp
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeShell(
     viewModel: WatchVaultViewModel,
@@ -93,6 +116,7 @@ fun HomeShell(
         WrappedCardTheme.fromKey(preferredWrappedThemeKey)
     }
     val yearlyWatchGoals by viewModel.yearlyWatchGoals.collectAsStateWithLifecycle()
+    val savedSplitPaneRatio by viewModel.splitPaneRatio.collectAsStateWithLifecycle()
     val isCheckingReleases by viewModel.isCheckingReleases.collectAsStateWithLifecycle()
     val isTestingAirDateReminder by viewModel.isTestingAirDateReminder.collectAsStateWithLifecycle()
     val airDateTestStatus by viewModel.airDateTestStatus.collectAsStateWithLifecycle()
@@ -102,12 +126,20 @@ fun HomeShell(
     val aiPicksState by viewModel.aiPicksState.collectAsStateWithLifecycle()
     val selectedItemIds by viewModel.selectedItemIds.collectAsStateWithLifecycle()
 
-    var selectedBucket by remember { mutableStateOf(MediaBucket.WATCHING) }
-    var selectedCategory by remember { mutableStateOf<MediaCategory?>(null) }
-    var selectedPlaylist by remember { mutableStateOf<String?>(null) }
-    var vaultSearchQuery by remember { mutableStateOf("") }
-    var isSearchOpen by remember { mutableStateOf(false) }
-    var isSettingsOpen by remember { mutableStateOf(false) }
+    var selectedBucketValue by rememberSaveable { mutableStateOf(MediaBucket.WATCHING.value) }
+    val selectedBucket = remember(selectedBucketValue) { MediaBucket.fromValue(selectedBucketValue) }
+    val setSelectedBucket: (MediaBucket) -> Unit = { selectedBucketValue = it.value }
+
+    var selectedCategoryValue by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedCategory = remember(selectedCategoryValue) {
+        selectedCategoryValue?.let { raw -> MediaCategory.entries.firstOrNull { it.value == raw } }
+    }
+    val setSelectedCategory: (MediaCategory?) -> Unit = { selectedCategoryValue = it?.value }
+
+    var selectedPlaylist by rememberSaveable { mutableStateOf<String?>(null) }
+    var vaultSearchQuery by rememberSaveable { mutableStateOf("") }
+    var isSearchOpen by rememberSaveable { mutableStateOf(false) }
+    var isSettingsOpen by rememberSaveable { mutableStateOf(false) }
     var isCloudBackupOpen by remember { mutableStateOf(false) }
     var showQuickDriveExportDialog by remember { mutableStateOf(false) }
     var isStatsOpen by remember { mutableStateOf(false) }
@@ -117,10 +149,13 @@ fun HomeShell(
     var isPlaylistsOpen by remember { mutableStateOf(false) }
     var isToolsOpen by remember { mutableStateOf(false) }
     var quickRateTarget by remember { mutableStateOf<MediaItem?>(null) }
-    var detailItemId by remember { mutableStateOf<String?>(null) }
+    var detailItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var editingItem by remember { mutableStateOf<MediaItem?>(null) }
     var episodePickerItem by remember { mutableStateOf<MediaItem?>(null) }
     var seasonPromptItem by remember { mutableStateOf<MediaItem?>(null) }
+    var isExternalDragHovering by remember { mutableStateOf(false) }
+    var liveSplitRatio by remember(savedSplitPaneRatio) { mutableFloatStateOf(savedSplitPaneRatio) }
+    var isDraggingDivider by remember { mutableStateOf(false) }
 
     val handleMoveToBucket: (MediaItem, MediaBucket) -> Unit = { item, target ->
         val shouldPromptRate = target == MediaBucket.WATCHED &&
@@ -174,7 +209,7 @@ fun HomeShell(
 
     LaunchedEffect(deepLinkBucket, deepLinkItemId, allItems) {
         if (!deepLinkBucket.isNullOrBlank()) {
-            selectedBucket = MediaBucket.fromValue(deepLinkBucket)
+            setSelectedBucket(MediaBucket.fromValue(deepLinkBucket))
             if (deepLinkItemId.isNullOrBlank()) {
                 onConsumeDeepLink()
             } else {
@@ -219,17 +254,101 @@ fun HomeShell(
     val selectBucket: (MediaBucket) -> Unit = { bucket ->
         if (selectedBucket != bucket) {
             viewModel.clearSelection()
-            selectedBucket = bucket
+            setSelectedBucket(bucket)
         }
     }
 
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val windowWidthDp = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
-    val useNavRail = windowWidthDp >= 600.dp
-    val isSplitPane = windowWidthDp >= 840.dp
+    val windowContainerSize = LocalWindowInfo.current.containerSize
+    val windowWidthDp = with(density) { windowContainerSize.width.toDp().value }
+    val windowHeightDp = with(density) { windowContainerSize.height.toDp().value }
+    val isImeVisible = WindowInsets.isImeVisible
+    val foldFeature by rememberFoldFeatureSnapshot()
+
+    val layoutSpec = remember(
+        windowWidthDp,
+        windowHeightDp,
+        windowContainerSize.width,
+        windowContainerSize.height,
+        isImeVisible,
+        foldFeature
+    ) {
+        computeAdaptiveLayoutSpec(
+            windowWidthDp = windowWidthDp,
+            windowHeightDp = windowHeightDp,
+            containerWidthPx = windowContainerSize.width,
+            containerHeightPx = windowContainerSize.height,
+            isImeVisible = isImeVisible,
+            foldFeature = foldFeature
+        )
+    }
+    val useNavRail = layoutSpec.useNavRail
+    val isSplitPane = layoutSpec.isSplitPane
+
+    LaunchedEffect(activeDetailItem?.id) {
+        if (activeDetailItem != null && richDetailState.itemId != activeDetailItem.id) {
+            viewModel.loadRichDetail(activeDetailItem)
+        }
+    }
+
+    val dropTarget = remember(activity, viewModel) {
+        object : DragAndDropTarget {
+            override fun onStarted(event: DragAndDropEvent) {
+                isExternalDragHovering = false
+            }
+
+            override fun onEntered(event: DragAndDropEvent) {
+                isExternalDragHovering = true
+            }
+
+            override fun onExited(event: DragAndDropEvent) {
+                isExternalDragHovering = false
+            }
+
+            override fun onEnded(event: DragAndDropEvent) {
+                isExternalDragHovering = false
+            }
+
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                isExternalDragHovering = false
+                val androidEvent = event.toAndroidDragEvent()
+                val permission = try {
+                    activity?.requestDragAndDropPermissions(androidEvent)
+                } catch (_: Exception) {
+                    null
+                }
+                val extractedQuery = try {
+                    extractQueryFromClipData(androidEvent.clipData)
+                } finally {
+                    permission?.release()
+                }
+                if (extractedQuery.isNotBlank()) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    isSearchOpen = true
+                    viewModel.prefillSearchFromDrop(extractedQuery)
+                    return true
+                }
+                return false
+            }
+        }
+    }
 
     AmbientGlassBackdrop {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .dragAndDropTarget(
+                    shouldStartDragAndDrop = { event ->
+                        val types = event.mimeTypes()
+                        types.contains(ClipDescription.MIMETYPE_TEXT_PLAIN) ||
+                            types.contains(ClipDescription.MIMETYPE_TEXT_URILIST)
+                    },
+                    target = dropTarget
+                )
+        ) {
             BackHandler(enabled = selectedItemIds.isNotEmpty() || (isSplitPane && activeDetailItem != null)) {
                 if (selectedItemIds.isNotEmpty()) {
                     viewModel.clearSelection()
@@ -266,11 +385,12 @@ fun HomeShell(
                             onLongPressSyncSettings = { isCloudBackupOpen = true },
                             onOpenSettings = { isSettingsOpen = true },
                             onOpenSearch = { isSearchOpen = true },
-                            onOpenWaitingTab = { selectedBucket = MediaBucket.WAITING }
+                            onOpenWaitingTab = { setSelectedBucket(MediaBucket.WAITING) },
+                            isCompact = layoutSpec.isCompactChrome
                         )
                     },
                     bottomBar = {
-                        if (!useNavRail) {
+                        if (!useNavRail && !layoutSpec.hideBottomBarForIme) {
                             HomeBottomNavigationBar(
                                 selectedBucket = selectedBucket,
                                 waitingUpdateCount = waitingUpdateCount,
@@ -326,31 +446,51 @@ fun HomeShell(
                                         })
                                 }
 
-                                Row(modifier = Modifier.fillMaxSize()) {
-                                    Box(
-                                        modifier = if (isSplitPane) {
-                                            Modifier.weight(0.46f).widthIn(min = 340.dp).fillMaxHeight()
-                                        } else {
-                                            Modifier.fillMaxSize()
-                                        }
-                                    ) {
-                                        when (selectedBucket) {
-                                            MediaBucket.WATCHING -> WatchingTab(
-                                                items = watchingItems,
-                                                selectedCategory = selectedCategory,
-                                                availableTags = sourceTags,
-                                                selectedPlaylist = selectedPlaylist,
-                                                availablePlaylists = mergedPlaylists,
-                                                selectedItemIds = selectedItemIds,
-                                                allVaultItems = allItems,
-                                                sharedSearchQuery = vaultSearchQuery,
-                                                onSharedSearchQueryChange = { vaultSearchQuery = it },
-                                                onJumpToBucket = selectBucket,
-                                                showLogEpHint = !onboardingLogEpHintDismissed,
-                                                onOpenAddTitle = { isSearchOpen = true },
-                                                onDismissLogEpHint = viewModel::dismissOnboardingLogEpHint,
-                                                onToggleSelection = viewModel::toggleSelection,
-                                                onSelectCategory = { selectedCategory = it },
+                                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                    val availableWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                                    val availableWidthDp = maxWidth.value
+                                    val effectiveTargetRatio = if (layoutSpec.hasVerticalSeparatingHinge && layoutSpec.verticalHingeSplitRatio != null) {
+                                        layoutSpec.verticalHingeSplitRatio
+                                    } else {
+                                        clampSplitRatio(liveSplitRatio, availableWidthDp)
+                                    }
+                                    val animatedRatio by animateFloatAsState(
+                                        targetValue = effectiveTargetRatio,
+                                        animationSpec = spring(stiffness = 480f, dampingRatio = 0.85f),
+                                        label = "split_pane_ratio"
+                                    )
+                                    val appliedListRatio = if (isDraggingDivider) effectiveTargetRatio else animatedRatio
+                                    val activeHighlightId = if (isSplitPane) activeDetailItem?.id else null
+                                    val useCompactCards = layoutSpec.isCompactWidth ||
+                                        (isSplitPane && (availableWidthDp * appliedListRatio) < 400f)
+
+                                    Row(modifier = Modifier.fillMaxSize()) {
+                                        Box(
+                                            modifier = if (isSplitPane) {
+                                                Modifier.weight(appliedListRatio.coerceIn(0.25f, 0.75f)).fillMaxHeight()
+                                            } else {
+                                                Modifier.fillMaxSize()
+                                            }
+                                        ) {
+                                            when (selectedBucket) {
+                                                MediaBucket.WATCHING -> WatchingTab(
+                                                    items = watchingItems,
+                                                    selectedCategory = selectedCategory,
+                                                    availableTags = sourceTags,
+                                                    selectedPlaylist = selectedPlaylist,
+                                                    availablePlaylists = mergedPlaylists,
+                                                    selectedItemIds = selectedItemIds,
+                                                    activeDetailItemId = activeHighlightId,
+                                                    compactDensity = useCompactCards,
+                                                    allVaultItems = allItems,
+                                                    sharedSearchQuery = vaultSearchQuery,
+                                                    onSharedSearchQueryChange = { vaultSearchQuery = it },
+                                                    onJumpToBucket = selectBucket,
+                                                    showLogEpHint = !onboardingLogEpHintDismissed,
+                                                    onOpenAddTitle = { isSearchOpen = true },
+                                                    onDismissLogEpHint = viewModel::dismissOnboardingLogEpHint,
+                                                    onToggleSelection = viewModel::toggleSelection,
+                                                    onSelectCategory = setSelectedCategory,
                                                 onSelectPlaylist = { selectedPlaylist = it },
                                                 onManagePlaylists = { isPlaylistsOpen = true },
                                                 onPlusOneEp = {
@@ -379,12 +519,14 @@ fun HomeShell(
                                                 reminderMinute = reminderMinute,
                                                 dayBeforeReminderEnabled = dayBeforeReminderEnabled,
                                                 selectedItemIds = selectedItemIds,
+                                                activeDetailItemId = activeHighlightId,
+                                                compactDensity = useCompactCards,
                                                 allVaultItems = allItems,
                                                 sharedSearchQuery = vaultSearchQuery,
                                                 onSharedSearchQueryChange = { vaultSearchQuery = it },
                                                 onJumpToBucket = selectBucket,
                                                 onToggleSelection = viewModel::toggleSelection,
-                                                onSelectCategory = { selectedCategory = it },
+                                                onSelectCategory = setSelectedCategory,
                                                 onSelectPlaylist = { selectedPlaylist = it },
                                                 onManagePlaylists = { isPlaylistsOpen = true },
                                                 onCheckForReleases = { viewModel.checkWaitingForNewReleases(it) },
@@ -408,12 +550,14 @@ fun HomeShell(
                                                 selectedPlaylist = selectedPlaylist,
                                                 availablePlaylists = mergedPlaylists,
                                                 selectedItemIds = selectedItemIds,
+                                                activeDetailItemId = activeHighlightId,
+                                                compactDensity = useCompactCards,
                                                 allVaultItems = allItems,
                                                 sharedSearchQuery = vaultSearchQuery,
                                                 onSharedSearchQueryChange = { vaultSearchQuery = it },
                                                 onJumpToBucket = selectBucket,
                                                 onToggleSelection = viewModel::toggleSelection,
-                                                onSelectCategory = { selectedCategory = it },
+                                                onSelectCategory = setSelectedCategory,
                                                 onSelectPlaylist = { selectedPlaylist = it },
                                                 onManagePlaylists = { isPlaylistsOpen = true },
                                                 onStartWatching = { item ->
@@ -437,12 +581,14 @@ fun HomeShell(
                                                 selectedPlaylist = selectedPlaylist,
                                                 availablePlaylists = mergedPlaylists,
                                                 selectedItemIds = selectedItemIds,
+                                                activeDetailItemId = activeHighlightId,
+                                                compactDensity = useCompactCards,
                                                 allVaultItems = allItems,
                                                 sharedSearchQuery = vaultSearchQuery,
                                                 onSharedSearchQueryChange = { vaultSearchQuery = it },
                                                 onJumpToBucket = selectBucket,
                                                 onToggleSelection = viewModel::toggleSelection,
-                                                onSelectCategory = { selectedCategory = it },
+                                                onSelectCategory = setSelectedCategory,
                                                 onSelectPlaylist = { selectedPlaylist = it },
                                                 onManagePlaylists = { isPlaylistsOpen = true },
                                                 onRewatchClick = { viewModel.rewatchItem(it) },
@@ -475,13 +621,36 @@ fun HomeShell(
                                     }
 
                                     if (isSplitPane) {
-                                        VerticalDivider(
-                                            thickness = 1.dp,
-                                            color = VaultGlassSpecularStart.copy(alpha = 0.22f)
+                                        ResizableSplitDivider(
+                                            isLockedToHinge = layoutSpec.hasVerticalSeparatingHinge,
+                                            onDragDeltaPx = { deltaPx ->
+                                                isDraggingDivider = true
+                                                val updated = clampSplitRatio(
+                                                    requestedRatio = liveSplitRatio + (deltaPx / availableWidthPx),
+                                                    availableWidthDp = availableWidthDp
+                                                )
+                                                if (kotlin.math.abs(updated - DEFAULT_SPLIT_PANE_RATIO) < 0.012f &&
+                                                    kotlin.math.abs(liveSplitRatio - DEFAULT_SPLIT_PANE_RATIO) >= 0.012f
+                                                ) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                                liveSplitRatio = updated
+                                            },
+                                            onDragEnd = {
+                                                isDraggingDivider = false
+                                                val clamped = clampSplitRatio(liveSplitRatio, availableWidthDp)
+                                                liveSplitRatio = clamped
+                                                viewModel.setSplitPaneRatio(clamped)
+                                            },
+                                            onDoubleTapReset = {
+                                                val resetRatio = clampSplitRatio(DEFAULT_SPLIT_PANE_RATIO, availableWidthDp)
+                                                liveSplitRatio = resetRatio
+                                                viewModel.setSplitPaneRatio(resetRatio)
+                                            }
                                         )
                                         Box(
                                             modifier = Modifier
-                                                .weight(0.54f)
+                                                .weight((1f - appliedListRatio).coerceIn(0.25f, 0.75f))
                                                 .fillMaxHeight()
                                                 .navigationBarsPadding()
                                                 .testTag("split_detail_pane")
@@ -529,6 +698,7 @@ fun HomeShell(
                                                     },
                                                     onOpenQuickEdit = { editingItem = activeDetailItem },
                                                     showEmbeddedClose = true,
+                                                    tabletopSplitFraction = layoutSpec.horizontalHingeTopFraction,
                                                     onClose = {
                                                         detailItemId = null
                                                         viewModel.clearRichDetail()
@@ -539,6 +709,7 @@ fun HomeShell(
                                                 EmptySplitDetailPane()
                                             }
                                         }
+                                    }
                                     }
                                 }
                             }
@@ -583,6 +754,8 @@ fun HomeShell(
                     }
                 )
             }
+
+            DragDropOverlayScrim(visible = isExternalDragHovering)
         }
     }
 
