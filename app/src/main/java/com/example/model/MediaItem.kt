@@ -322,4 +322,22 @@ data class MediaItem(
         @Suppress("UNCHECKED_CAST")
         return raw.filterValues { it != null } as Map<String, Any>
     }
+
+    /**
+     * Builds a Firestore write map for Undo restoration, preserving original completion
+     * and creation timestamps so watch history order and yearly recap analytics stay intact.
+     */
+    fun toRestoreMap(ownerUid: String): Map<String, Any> {
+        val base = toCreateMap(ownerUid).toMutableMap()
+        if (bucket == MediaBucket.WATCHED.value && completedAt != null) {
+            base["completedAt"] = completedAt
+        } else if (bucket != MediaBucket.WATCHED.value) {
+            base.remove("completedAt")
+            base.remove("watchedOrder")
+        }
+        if (createdAt != null) {
+            base["createdAt"] = createdAt
+        }
+        return base
+    }
 }

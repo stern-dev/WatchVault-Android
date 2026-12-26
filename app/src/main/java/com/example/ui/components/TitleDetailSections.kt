@@ -77,6 +77,8 @@ import com.example.ui.theme.VaultIndigoSoft
 import com.example.ui.theme.VaultSurfaceElevated
 import com.example.ui.theme.VaultTextMuted
 import com.example.ui.theme.VaultTextPrimary
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.ui.theme.VaultTextSecondary
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -187,7 +189,7 @@ fun WatchProvidersSection(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("View Listings on TMDB", color = VaultTextPrimary)
+                    Text(stringResource(R.string.detail_view_tmdb_listings), color = VaultTextPrimary)
                 }
             }
         }
@@ -498,7 +500,7 @@ fun SeasonEpisodeGuideSection(
                             onClick = { onSelectSeason(selectedSeason) },
                             modifier = Modifier.height(48.dp)
                         ) {
-                            Text("Retry", color = VaultTextPrimary)
+                            Text(stringResource(R.string.common_retry), color = VaultTextPrimary)
                         }
                     }
                 }
@@ -536,7 +538,7 @@ fun SeasonEpisodeGuideSection(
                         shape = RoundedCornerShape(12.dp),
                         border = glassSpecularBorder()
                     ) {
-                        Text("Show All ${episodes.size} Episodes", color = VaultTextPrimary)
+                        Text(stringResource(R.string.detail_show_all_episodes, episodes.size), color = VaultTextPrimary)
                     }
                 }
             }

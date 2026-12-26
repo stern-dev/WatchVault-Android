@@ -640,7 +640,7 @@ private fun ConfigureCandidateSheetContent(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Add to Bucket", style = MaterialTheme.typography.labelLarge, color = VaultTextSecondary)
+            Text(stringResource(R.string.search_add_to_bucket), style = MaterialTheme.typography.labelLarge, color = VaultTextSecondary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(MediaBucket.WATCHING, MediaBucket.UP_NEXT, MediaBucket.WATCHED, MediaBucket.WAITING).forEach { bucket ->
                     FilterChip(
@@ -657,7 +657,7 @@ private fun ConfigureCandidateSheetContent(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Category", style = MaterialTheme.typography.labelLarge, color = VaultTextSecondary)
+            Text(stringResource(R.string.search_category), style = MaterialTheme.typography.labelLarge, color = VaultTextSecondary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MediaCategory.entries.forEach { cat ->
                     FilterChip(
@@ -696,12 +696,12 @@ private fun ConfigureCandidateSheetContent(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Source Tag", style = MaterialTheme.typography.labelLarge, color = VaultTextSecondary)
+            Text(stringResource(R.string.search_source_tag), style = MaterialTheme.typography.labelLarge, color = VaultTextSecondary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = selectedTag.isBlank(),
                     onClick = { selectedTag = "" },
-                    label = { Text("None") }
+                    label = { Text(stringResource(R.string.common_none)) }
                 )
                 availableSourceTags.forEach { tag ->
                     FilterChip(
@@ -716,8 +716,8 @@ private fun ConfigureCandidateSheetContent(
         OutlinedTextField(
             value = memoryNote,
             onValueChange = { if (it.length <= 2000) memoryNote = it },
-            label = { Text("Memory Note (optional)") },
-            placeholder = { Text("e.g. Stopped at 24:10 right after vault escape") },
+            label = { Text(stringResource(R.string.search_memory_note_label)) },
+            placeholder = { Text(stringResource(R.string.search_memory_note_placeholder)) },
             minLines = 2,
             maxLines = 3,
             modifier = Modifier.fillMaxWidth()
@@ -737,7 +737,7 @@ private fun ConfigureCandidateSheetContent(
                     contentColor = VaultTextSecondary
                 )
             ) {
-                Text("Cancel")
+                Text(stringResource(R.string.common_cancel))
             }
             Button(
                 onClick = {
@@ -841,7 +841,7 @@ private fun DiscoveryBrowseSection(
                             modifier = Modifier.size(16.dp)
                         )
                     },
-                    label = { Text("Trending Today") },
+                    label = { Text(stringResource(R.string.search_trending_today)) },
                     modifier = Modifier
                         .height(48.dp)
                         .testTag("browse_genre_trending"),
@@ -978,7 +978,7 @@ private fun DiscoveryBrowseSection(
                                 contentColor = VaultTextPrimary
                             )
                         ) {
-                            Text("Retry")
+                            Text(stringResource(R.string.common_retry))
                         }
                     }
                 }

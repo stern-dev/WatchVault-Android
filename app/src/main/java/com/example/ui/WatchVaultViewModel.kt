@@ -152,6 +152,9 @@ class WatchVaultViewModel(
     val preferredWrappedTheme: StateFlow<String> = preferencesRepository.preferredWrappedTheme
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), "")
 
+    val yearlyWatchGoals: StateFlow<Map<Int, Pair<Int, Int>>> = preferencesRepository.yearlyWatchGoals
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+
     val sourceTags: StateFlow<List<String>> = syncedPreferences
         .map { it.sourceTags.ifEmpty { SyncedPreferences.DEFAULT_TAGS } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), SyncedPreferences.DEFAULT_TAGS)
@@ -426,6 +429,12 @@ class WatchVaultViewModel(
 
     fun setPreferredWrappedTheme(themeKey: String) {
         viewModelScope.launch { preferencesRepository.setPreferredWrappedTheme(themeKey) }
+    }
+
+    fun setYearlyWatchGoals(year: Int, movieGoal: Int, seriesGoal: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setYearlyWatchGoals(year, movieGoal, seriesGoal)
+        }
     }
 
     fun updatePin(newPin: String, enableLock: Boolean? = null) {

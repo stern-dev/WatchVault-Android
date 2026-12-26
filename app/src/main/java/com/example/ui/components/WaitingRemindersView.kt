@@ -74,6 +74,8 @@ import com.example.ui.theme.VaultSurface
 import com.example.ui.theme.VaultSurfaceElevated
 import com.example.ui.theme.VaultTextMuted
 import com.example.ui.theme.VaultTextPrimary
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.ui.theme.VaultTextSecondary
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -610,12 +612,12 @@ fun WaitingRemindersView(
                         contentColor = VaultTextPrimary
                     )
                 ) {
-                    Text("Save Time")
+                    Text(stringResource(R.string.reminders_save_time))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showTimePicker = false }) {
-                    Text("Cancel", color = VaultTextSecondary)
+                    Text(stringResource(R.string.common_cancel), color = VaultTextSecondary)
                 }
             }
         )

@@ -75,6 +75,8 @@ import com.example.data.backup.WrappedRichReport
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.VaultTextMuted
 import com.example.ui.theme.VaultTextPrimary
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.ui.theme.VaultTextSecondary
 import java.util.Locale
 
@@ -1033,7 +1035,7 @@ fun WrappedSlideSummaryAndShare(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Share PNG", style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.wrapped_share_png), style = MaterialTheme.typography.labelLarge)
             }
             OutlinedButton(
                 onClick = onShareText,
@@ -1049,7 +1051,7 @@ fun WrappedSlideSummaryAndShare(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Text", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                Text(stringResource(R.string.wrapped_share_text_short), style = MaterialTheme.typography.labelLarge, color = Color.White)
             }
         }
     }

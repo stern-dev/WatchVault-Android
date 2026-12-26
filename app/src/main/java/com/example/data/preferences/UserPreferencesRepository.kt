@@ -52,6 +52,7 @@ class UserPreferencesRepository(private val context: Context) {
         val BACKUP_PASSPHRASE_HINT = stringPreferencesKey("backup_passphrase_hint")
         val LAST_SEEN_WRAPPED_YEAR = intPreferencesKey("last_seen_wrapped_year")
         val PREFERRED_WRAPPED_THEME = stringPreferencesKey("preferred_wrapped_theme")
+        val YEARLY_WATCH_GOALS_JSON = stringPreferencesKey("yearly_watch_goals_json")
     }
 
     val hasPinConfigured: Flow<Boolean> = context.watchVaultDataStore.data.map { prefs ->
@@ -161,6 +162,32 @@ class UserPreferencesRepository(private val context: Context) {
 
     val preferredWrappedTheme: Flow<String> = context.watchVaultDataStore.data.map { prefs ->
         prefs[Keys.PREFERRED_WRAPPED_THEME].orEmpty()
+    }
+
+    val yearlyWatchGoals: Flow<Map<Int, Pair<Int, Int>>> = context.watchVaultDataStore.data.map { prefs ->
+        val raw = prefs[Keys.YEARLY_WATCH_GOALS_JSON].orEmpty()
+        if (raw.isBlank()) {
+            emptyMap()
+        } else {
+            try {
+                val obj = JSONObject(raw)
+                val out = mutableMapOf<Int, Pair<Int, Int>>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val year = key.toIntOrNull() ?: continue
+                    val entry = obj.optJSONObject(key) ?: continue
+                    val movies = entry.optInt("movies", 0).coerceIn(0, 5000)
+                    val series = entry.optInt("series", 0).coerceIn(0, 5000)
+                    if (movies > 0 || series > 0) {
+                        out[year] = movies to series
+                    }
+                }
+                out
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        }
     }
 
     /**
@@ -441,6 +468,29 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setPreferredWrappedTheme(themeKey: String) {
         context.watchVaultDataStore.edit { prefs ->
             prefs[Keys.PREFERRED_WRAPPED_THEME] = themeKey.trim().take(40)
+        }
+    }
+
+    suspend fun setYearlyWatchGoals(year: Int, movieGoal: Int, seriesGoal: Int) {
+        val safeMovies = movieGoal.coerceIn(0, 5000)
+        val safeSeries = seriesGoal.coerceIn(0, 5000)
+        context.watchVaultDataStore.edit { prefs ->
+            val obj = try {
+                val raw = prefs[Keys.YEARLY_WATCH_GOALS_JSON].orEmpty()
+                if (raw.isBlank()) JSONObject() else JSONObject(raw)
+            } catch (_: Exception) {
+                JSONObject()
+            }
+            val key = year.toString()
+            if (safeMovies == 0 && safeSeries == 0) {
+                obj.remove(key)
+            } else {
+                val entry = JSONObject()
+                    .put("movies", safeMovies)
+                    .put("series", safeSeries)
+                obj.put(key, entry)
+            }
+            prefs[Keys.YEARLY_WATCH_GOALS_JSON] = obj.toString()
         }
     }
 

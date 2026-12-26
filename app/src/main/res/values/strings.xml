@@ -251,4 +251,165 @@
     <string name="onboarding_log_ep_title">Quick tip: Log episodes in one tap</string>
     <string name="onboarding_log_ep_body">Tap +1 Ep on any show card below to track progress, roll into the next season, and save your spot automatically.</string>
     <string name="onboarding_got_it">Got it</string>
+
+    <!-- Undo & Cross-Tab Quick Jump -->
+    <string name="common_undo">Undo</string>
+    <string name="quick_jump_also_in">Also in:</string>
+    <string name="quick_jump_bucket_count">%1$s (%2$d)</string>
+    <string name="quick_jump_bucket_cd">Jump to %1$s with %2$d matching titles</string>
+    <string name="undo_restored_single">Restored \"%1$s\"</string>
+    <string name="undo_restored_count">Restored %1$d title(s)</string>
+    <string name="undo_move_reverted">Returned \"%1$s\" to %2$s</string>
+    <string name="undo_batch_move_reverted">Restored %1$d title(s) to previous tabs</string>
+
+    <!-- Genre, Rating & Year Filter Chips -->
+    <string name="filter_all">All</string>
+    <string name="filter_all_sources">All Sources</string>
+    <string name="filter_all_lists">All Lists</string>
+    <string name="filter_manage_lists">+ Lists</string>
+    <string name="filter_sort">Sort</string>
+    <string name="filter_sort_cd">Sort titles</string>
+    <string name="filter_close_cd">Close vault filter</string>
+    <string name="filter_open_cd">Filter titles in tab</string>
+    <string name="filter_clear_cd">Clear filter text</string>
+    <string name="filter_reset">Reset Filters</string>
+    <string name="filter_placeholder">Filter %1$s by title, note, or franchise…</string>
+    <string name="filter_more">Filters</string>
+    <string name="filter_more_count">Filters (%1$d)</string>
+    <string name="filter_more_cd">Toggle genre, rating, and year filters</string>
+    <string name="filter_genre_label">Genre</string>
+    <string name="filter_all_genres">All Genres</string>
+    <string name="filter_rating_label">Rating</string>
+    <string name="filter_rating_all">Any</string>
+    <string name="filter_rating_5">5★</string>
+    <string name="filter_rating_4_plus">4★+</string>
+    <string name="filter_rating_3_plus">3★+</string>
+    <string name="filter_rating_unrated">Unrated</string>
+    <string name="filter_year_label">Year</string>
+    <string name="filter_year_watched_label">Watched Year</string>
+    <string name="filter_all_years">All Years</string>
+    <string name="filter_clear_extra">Clear Extra</string>
+
+    <!-- Yearly Watch Goals -->
+    <string name="goals_section_title">%1$d Watch Goals</string>
+    <string name="goals_section_subtitle">Track your annual movie &amp; series targets</string>
+    <string name="goals_edit_button">Edit Goals</string>
+    <string name="goals_set_button">Set Goals</string>
+    <string name="goals_empty_hint">Set a yearly movie or series goal to track your pace all year.</string>
+    <string name="goals_movies_label">Movies</string>
+    <string name="goals_series_label">Series &amp; Shows</string>
+    <string name="goals_progress_fraction">%1$d / %2$d</string>
+    <string name="goals_progress_percent">%1$d%%</string>
+    <string name="goals_status_complete">Goal reached!</string>
+    <string name="goals_status_ahead">Ahead of pace</string>
+    <string name="goals_status_on_track">On track</string>
+    <string name="goals_status_behind">Slightly behind pace</string>
+    <string name="goals_dialog_title">%1$d Watch Goals</string>
+    <string name="goals_dialog_subtitle">Leave a field blank or 0 to hide that target.</string>
+    <string name="goals_dialog_movies_label">Movies target for %1$d</string>
+    <string name="goals_dialog_series_label">Series target for %1$d</string>
+    <string name="goals_dialog_save">Save Goals</string>
+    <string name="goals_dialog_clear">Clear</string>
+
+    <!-- Single Title Sharing -->
+    <string name="title_share_button">Share</string>
+    <string name="title_share_cd">Share %1$s</string>
+    <string name="title_share_dialog_title">Share \"%1$s\"</string>
+    <string name="title_share_dialog_subtitle">Send a quick recommendation to friends.</string>
+    <string name="title_share_styled_card">Share Styled Card</string>
+    <string name="title_share_styled_card_desc">Vertical cinema poster card with rating &amp; note</string>
+    <string name="title_share_plain_text">Share Plain Text</string>
+    <string name="title_share_plain_text_desc">Clean text summary with rating, status &amp; TMDB link</string>
+    <string name="title_share_chooser_title">Share %1$s</string>
+    <string name="title_share_error">Could not prepare share card.</string>
+
+    <!-- Common Actions -->
+    <string name="common_delete">Delete</string>
+    <string name="common_remove">Remove</string>
+    <string name="common_add">Add</string>
+    <string name="common_retry">Retry</string>
+    <string name="common_create">Create</string>
+
+    <!-- Backup & Restore Sheets -->
+    <string name="backup_disconnect">Disconnect</string>
+    <string name="backup_encrypting_uploading">Encrypting &amp; Uploading…</string>
+    <string name="backup_share_json">Share JSON</string>
+    <string name="backup_save_file">Save File</string>
+    <string name="backup_import_json">Import Backup (.json)</string>
+    <string name="backup_restore">Restore</string>
+    <string name="backup_include_playlists_tags">Include Playlists &amp; Tags</string>
+    <string name="backup_passphrase_encryption">Passphrase Encryption</string>
+    <string name="backup_passphrase_min_label">Passphrase (min 4 chars)</string>
+    <string name="backup_passphrase_confirm_label">Confirm Passphrase</string>
+    <string name="backup_passphrase_hint_label">Optional Passphrase Hint</string>
+    <string name="backup_passphrase_hint_placeholder">e.g., Childhood pet + birth year</string>
+    <string name="backup_unlock_title">Unlock Encrypted Backup</string>
+    <string name="backup_passphrase_label">Backup Passphrase</string>
+    <string name="backup_decrypting">Decrypting…</string>
+    <string name="backup_unlock_preview">Unlock &amp; Preview</string>
+    <string name="backup_restore_preview_title">Restore Backup Preview</string>
+    <string name="backup_restoring">Restoring…</string>
+    <string name="backup_delete_snapshot_title">Delete Cloud Snapshot?</string>
+
+    <!-- Batch Actions -->
+    <string name="batch_move_title">Move %1$d Title(s)</string>
+    <string name="batch_tag_title">Tag %1$d Title(s)</string>
+    <string name="batch_playlists_title">Playlists for %1$d Title(s)</string>
+    <string name="batch_remove_title">Remove %1$d Title(s)?</string>
+
+    <!-- Title Detail & Sections -->
+    <string name="detail_open_youtube">Open in YouTube</string>
+    <string name="detail_back_to_cover">Back to Cover</string>
+    <string name="detail_progress_tag">Progress &amp; Tag</string>
+    <string name="detail_up_next">Up Next</string>
+    <string name="detail_season_log_label">%1$s log &amp; highlights</string>
+    <string name="detail_season_log_placeholder">Arc notes, standout episodes, or rewatch thoughts…</string>
+    <string name="detail_personal_review_label">Personal review (optional)</string>
+    <string name="detail_personal_review_placeholder">Why you loved or dropped it, favorite quotes…</string>
+    <string name="detail_save_notes_rating">Save Notes &amp; Rating</string>
+    <string name="detail_view_tmdb_listings">View Listings on TMDB</string>
+    <string name="detail_show_all_episodes">Show All %1$d Episodes</string>
+
+    <!-- TMDB Search Sheet -->
+    <string name="search_add_to_bucket">Add to Bucket</string>
+    <string name="search_category">Category</string>
+    <string name="search_source_tag">Source Tag</string>
+    <string name="search_memory_note_label">Memory Note (optional)</string>
+    <string name="search_memory_note_placeholder">e.g. Stopped at 24:10 right after vault escape</string>
+    <string name="search_trending_today">Trending Today</string>
+
+    <!-- Playlists Sheet -->
+    <string name="playlists_clear_filter">Clear Filter</string>
+    <string name="playlists_new_placeholder">Create new playlist (e.g. Anime Night)</string>
+    <string name="playlists_suggestion_chip">+ %1$s</string>
+    <string name="playlists_delete_confirm_title">Delete \"%1$s\"?</string>
+
+    <!-- Media Card Menu -->
+    <string name="card_menu_details">Title Details &amp; Franchise</string>
+    <string name="card_menu_edit">Edit Details &amp; Tags</string>
+    <string name="card_menu_move_to">Move to %1$s</string>
+    <string name="card_menu_remove">Remove from Vault</string>
+
+    <!-- AI Picks -->
+    <string name="ai_picks_vibe_label">Optional craving or vibe</string>
+    <string name="ai_picks_vibe_placeholder">e.g., Like Severance meets Blade Runner 2049…</string>
+    <string name="ai_picks_in_bucket_view">In %1$s • View Details</string>
+
+    <!-- Yearly Wrapped & Stats -->
+    <string name="wrapped_preview">Preview</string>
+    <string name="wrapped_share_card">Share Card</string>
+    <string name="wrapped_share_plain_text">Share as Plain Text Instead</string>
+    <string name="wrapped_dialog_title">WatchVault %1$d Wrapped</string>
+    <string name="wrapped_share_image">Share Image</string>
+    <string name="wrapped_share_text">Share Text</string>
+    <string name="wrapped_share_png">Share PNG</string>
+    <string name="wrapped_share_text_short">Text</string>
+    <string name="wrapped_replay">Replay</string>
+    <string name="wrapped_play">Play Wrapped</string>
+    <string name="wrapped_maybe_later">Maybe Later</string>
+
+    <!-- Waiting Calendar, Reminders & Episode Picker -->
+    <string name="calendar_jump_next_drop">Jump to next drop (%1$s)</string>
+    <string name="reminders_save_time">Save Time</string>
+    <string name="episode_picker_not_started">Not Started (E00)</string>
 </resources>

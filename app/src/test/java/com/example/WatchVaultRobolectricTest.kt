@@ -7,6 +7,7 @@ import com.example.data.backup.BackupParseOutcome
 import com.example.data.backup.BackupService
 import com.example.data.backup.DriveSnapshotSummary
 import com.example.data.backup.InvalidPassphraseException
+import com.example.data.backup.TitleCardSharer
 import com.example.data.backup.WatchVaultBackupBundle
 import com.example.data.backup.WrappedAnalytics
 import com.example.data.backup.WrappedCardSharer
@@ -25,13 +26,22 @@ import com.example.ui.BackupHistoryFilter
 import com.example.ui.CloudBackupUiState
 import com.example.ui.CombinedSyncStatus
 import com.example.ui.FirestoreSyncStatus
+import com.example.ui.VaultSortOption
+import com.example.ui.components.GoalPaceStatus
+import com.example.ui.components.RatingFilter
 import com.example.ui.components.ReminderGroup
 import com.example.ui.components.ReminderListFilter
 import com.example.ui.components.TonightRuntimeFilter
 import com.example.ui.components.buildReminderEntries
+import com.example.ui.components.computeOtherBucketMatchCounts
 import com.example.ui.components.computeViewingHabits
+import com.example.ui.components.computeYearlyGoalsProgress
+import com.example.ui.components.extractAvailableGenres
+import com.example.ui.components.extractAvailableYears
+import com.example.ui.components.filterAndSortMediaItems
 import com.example.ui.components.filterTonightCandidates
 import com.example.ui.components.formatCountdownBadge
+import com.example.ui.components.itemMatchesRatingFilter
 import com.example.ui.resolveCombinedSyncStatus
 import com.example.widget.WidgetSnapshotStore
 import com.google.firebase.Timestamp
@@ -896,5 +906,337 @@ class WatchVaultRobolectricTest {
         assertFalse(PinSecurityHelper.shouldRelockAfterBackground(true, true, leftAt, leftAt + timeout - 1))
         assertTrue(PinSecurityHelper.shouldRelockAfterBackground(true, true, leftAt, leftAt + timeout))
         assertTrue(PinSecurityHelper.shouldRelockAfterBackground(true, true, leftAt, leftAt + timeout + 60_000L))
+    }
+
+    @Test
+    fun `computeOtherBucketMatchCounts returns canonical order and respects active filters`() {
+        val items = listOf(
+            MediaItem(
+                id = "1",
+                title = "Dune",
+                category = MediaCategory.MOVIE.value,
+                bucket = MediaBucket.WATCHING.value,
+                sourceTag = "Netflix",
+                playlists = listOf("Sci-Fi")
+            ),
+            MediaItem(
+                id = "2",
+                title = "Dune: Part Two",
+                category = MediaCategory.MOVIE.value,
+                bucket = MediaBucket.WATCHED.value,
+                sourceTag = "Max",
+                playlists = listOf("Sci-Fi")
+            ),
+            MediaItem(
+                id = "3",
+                title = "Dune: Prophecy",
+                category = MediaCategory.TV_SHOW.value,
+                bucket = MediaBucket.WAITING.value,
+                sourceTag = "Max",
+                playlists = listOf("Sci-Fi")
+            ),
+            MediaItem(
+                id = "4",
+                title = "Dune Messiah",
+                category = MediaCategory.MOVIE.value,
+                bucket = MediaBucket.UP_NEXT.value,
+                sourceTag = "Max",
+                playlists = listOf("Favorites")
+            ),
+            MediaItem(
+                id = "5",
+                title = "Dune Retrospective",
+                category = MediaCategory.MOVIE.value,
+                bucket = MediaBucket.WATCHED.value,
+                sourceTag = "Netflix",
+                playlists = listOf("Sci-Fi")
+            )
+        )
+
+        // Blank query produces no quick jump chips
+        assertTrue(
+            computeOtherBucketMatchCounts(
+                allItems = items,
+                currentBucket = MediaBucket.WATCHING,
+                searchQuery = "   ",
+                selectedCategory = null,
+                selectedSourceTag = null,
+                selectedPlaylist = null
+            ).isEmpty()
+        )
+
+        // Query matches all other buckets in canonical order excluding currentBucket
+        val allOtherMatches = computeOtherBucketMatchCounts(
+            allItems = items,
+            currentBucket = MediaBucket.WATCHING,
+            searchQuery = "dune",
+            selectedCategory = null,
+            selectedSourceTag = null,
+            selectedPlaylist = null
+        )
+        assertEquals(
+            listOf(
+                MediaBucket.WAITING to 1,
+                MediaBucket.UP_NEXT to 1,
+                MediaBucket.WATCHED to 2
+            ),
+            allOtherMatches
+        )
+
+        // Respects category, source tag, and playlist filters
+        val filteredMatches = computeOtherBucketMatchCounts(
+            allItems = items,
+            currentBucket = MediaBucket.WATCHING,
+            searchQuery = "dune",
+            selectedCategory = MediaCategory.MOVIE,
+            selectedSourceTag = "Max",
+            selectedPlaylist = "Sci-Fi"
+        )
+        assertEquals(
+            listOf(MediaBucket.WATCHED to 1),
+            filteredMatches
+        )
+    }
+
+    @Test
+    fun `MediaItem toRestoreMap preserves timestamps for watched and strips them for active buckets`() {
+        val originalCreatedAt = Timestamp(1_700_000_000L, 0)
+        val originalCompletedAt = Timestamp(1_710_000_000L, 0)
+
+        val watchedItem = MediaItem(
+            id = "w1",
+            title = "Severance",
+            bucket = MediaBucket.WATCHED.value,
+            watchedOrder = 42,
+            createdAt = originalCreatedAt,
+            completedAt = originalCompletedAt
+        )
+        val watchedMap = watchedItem.toRestoreMap("uid_123")
+        assertEquals(originalCreatedAt, watchedMap["createdAt"])
+        assertEquals(originalCompletedAt, watchedMap["completedAt"])
+        assertEquals(42, watchedMap["watchedOrder"])
+
+        val watchingItem = MediaItem(
+            id = "a1",
+            title = "Andor",
+            bucket = MediaBucket.WATCHING.value,
+            watchedOrder = 99,
+            createdAt = originalCreatedAt,
+            completedAt = originalCompletedAt
+        )
+        val watchingMap = watchingItem.toRestoreMap("uid_123")
+        assertEquals(originalCreatedAt, watchingMap["createdAt"])
+        assertNull(watchingMap["completedAt"])
+        assertNull(watchingMap["watchedOrder"])
+
+        val waitingMap = watchingItem.copy(bucket = MediaBucket.WAITING.value).toRestoreMap("uid_123")
+        assertEquals(originalCreatedAt, waitingMap["createdAt"])
+        assertNull(waitingMap["completedAt"])
+        assertNull(waitingMap["watchedOrder"])
+
+        val upNextMap = watchingItem.copy(bucket = MediaBucket.UP_NEXT.value).toRestoreMap("uid_123")
+        assertEquals(originalCreatedAt, upNextMap["createdAt"])
+        assertNull(upNextMap["completedAt"])
+        assertNull(upNextMap["watchedOrder"])
+    }
+
+    @Test
+    fun `genre rating and year filters narrow vault items and respect watched year vs release year`() {
+        val ts2026 = Timestamp(Calendar.getInstance().apply { set(2026, Calendar.MAY, 10, 12, 0, 0) }.time)
+        val ts2025 = Timestamp(Calendar.getInstance().apply { set(2025, Calendar.OCTOBER, 4, 12, 0, 0) }.time)
+
+        val watchedOldFilm = MediaItem(
+            id = "w_old_film",
+            title = "Blade Runner",
+            bucket = MediaBucket.WATCHED.value,
+            mediaType = "movie",
+            genres = listOf("Sci-Fi", "Thriller"),
+            personalRating = 5,
+            releaseYear = "1982",
+            completedAt = ts2026
+        )
+        val watchedDrama = MediaItem(
+            id = "w_drama",
+            title = "Past Lives",
+            bucket = MediaBucket.WATCHED.value,
+            mediaType = "movie",
+            genres = listOf("drama", "Romance"),
+            personalRating = 4,
+            releaseYear = "2023",
+            completedAt = ts2025
+        )
+        val watchingUnrated = MediaItem(
+            id = "cur_unrated",
+            title = "Andor",
+            bucket = MediaBucket.WATCHING.value,
+            mediaType = "tv",
+            genres = listOf("Sci-Fi", "Drama"),
+            personalRating = 0,
+            releaseYear = "2022"
+        )
+        val watchedMid = MediaItem(
+            id = "w_mid",
+            title = "Arrival",
+            bucket = MediaBucket.WATCHED.value,
+            mediaType = "movie",
+            genres = listOf("Sci-Fi"),
+            personalRating = 3,
+            releaseYear = "2016",
+            completedAt = ts2026
+        )
+
+        val allItems = listOf(watchedOldFilm, watchedDrama, watchingUnrated, watchedMid)
+
+        // Genre extraction deduplicates case-insensitively and sorts alphabetically
+        val genres = extractAvailableGenres(allItems)
+        assertEquals(listOf("drama", "Romance", "Sci-Fi", "Thriller"), genres)
+
+        // Year extraction uses completedAt year for WATCHED, releaseYear for non-WATCHED
+        assertEquals(listOf("2026", "2025"), extractAvailableYears(listOf(watchedOldFilm, watchedDrama, watchedMid), MediaBucket.WATCHED))
+        assertEquals(listOf("2022"), extractAvailableYears(listOf(watchingUnrated), MediaBucket.WATCHING))
+
+        // Rating filter predicates
+        assertTrue(itemMatchesRatingFilter(watchedOldFilm, RatingFilter.FIVE_STARS))
+        assertFalse(itemMatchesRatingFilter(watchedDrama, RatingFilter.FIVE_STARS))
+        assertTrue(itemMatchesRatingFilter(watchedDrama, RatingFilter.FOUR_PLUS))
+        assertTrue(itemMatchesRatingFilter(watchedMid, RatingFilter.THREE_PLUS))
+        assertFalse(itemMatchesRatingFilter(watchedMid, RatingFilter.FOUR_PLUS))
+        assertTrue(itemMatchesRatingFilter(watchingUnrated, RatingFilter.UNRATED))
+        assertFalse(itemMatchesRatingFilter(watchedMid, RatingFilter.UNRATED))
+
+        // Combined genre + rating + watched year filter
+        val narrowed = filterAndSortMediaItems(
+            items = listOf(watchedOldFilm, watchedDrama, watchedMid),
+            bucket = MediaBucket.WATCHED,
+            selectedCategory = null,
+            selectedSourceTag = null,
+            searchQuery = "",
+            sortOption = VaultSortOption.DEFAULT,
+            selectedGenre = "sci-fi",
+            selectedRatingFilter = RatingFilter.FOUR_PLUS,
+            selectedYear = "2026"
+        )
+        assertEquals(listOf("w_old_film"), narrowed.map { it.id })
+
+        // Quick-jump counts honor extra filters
+        val quickJumps = computeOtherBucketMatchCounts(
+            allItems = allItems,
+            currentBucket = MediaBucket.WATCHING,
+            searchQuery = "a",
+            selectedCategory = null,
+            selectedSourceTag = null,
+            selectedPlaylist = null,
+            selectedGenre = "Sci-Fi",
+            selectedRatingFilter = RatingFilter.FIVE_STARS,
+            selectedYear = "2026"
+        )
+        assertEquals(listOf(MediaBucket.WATCHED to 1), quickJumps)
+    }
+
+    @Test
+    fun `computeYearlyGoalsProgress tracks movies and series separately with accurate pace statuses`() {
+        val ts2026 = Timestamp(Calendar.getInstance().apply { set(2026, Calendar.MARCH, 15, 12, 0, 0) }.time)
+        val ts2025 = Timestamp(Calendar.getInstance().apply { set(2025, Calendar.DECEMBER, 1, 12, 0, 0) }.time)
+        val midYearCal = Calendar.getInstance().apply { set(2026, Calendar.JULY, 2, 12, 0, 0) } // ~50% of 2026
+
+        val items = buildList {
+            repeat(5) { idx ->
+                add(
+                    MediaItem(
+                        id = "m_2026_$idx",
+                        title = "Movie $idx",
+                        mediaType = "movie",
+                        bucket = MediaBucket.WATCHED.value,
+                        completedAt = ts2026
+                    )
+                )
+            }
+            repeat(10) { idx ->
+                add(
+                    MediaItem(
+                        id = "tv_2026_$idx",
+                        title = "Show $idx",
+                        mediaType = "tv",
+                        bucket = MediaBucket.WATCHED.value,
+                        completedAt = ts2026
+                    )
+                )
+            }
+            // Ignored: wrong year and non-WATCHED
+            add(MediaItem(id = "m_2025", title = "Old Movie", mediaType = "movie", bucket = MediaBucket.WATCHED.value, completedAt = ts2025))
+            add(MediaItem(id = "m_watching", title = "Active Movie", mediaType = "movie", bucket = MediaBucket.WATCHING.value, completedAt = ts2026))
+        }
+
+        // Movies 5/10 at mid-year -> ON_TRACK; Series 10/10 -> COMPLETE
+        val onTrack = computeYearlyGoalsProgress(items, year = 2026, movieGoal = 10, seriesGoal = 10, todayCalendar = midYearCal)
+        assertTrue(onTrack.hasAnyGoal)
+        assertEquals(5, onTrack.movies.completed)
+        assertEquals(50, onTrack.movies.percent)
+        assertEquals(GoalPaceStatus.ON_TRACK, onTrack.movies.paceStatus)
+        assertEquals(10, onTrack.series.completed)
+        assertEquals(GoalPaceStatus.COMPLETE, onTrack.series.paceStatus)
+
+        // Movies 5/6 -> 83% at mid-year -> AHEAD; Series target 0 -> null paceStatus
+        val ahead = computeYearlyGoalsProgress(items, year = 2026, movieGoal = 6, seriesGoal = 0, todayCalendar = midYearCal)
+        assertEquals(GoalPaceStatus.AHEAD, ahead.movies.paceStatus)
+        assertNull(ahead.series.paceStatus)
+        assertEquals(0, ahead.series.target)
+
+        // Movies 5/20 -> 25% at mid-year -> BEHIND
+        val behind = computeYearlyGoalsProgress(items, year = 2026, movieGoal = 20, seriesGoal = 0, todayCalendar = midYearCal)
+        assertEquals(GoalPaceStatus.BEHIND, behind.movies.paceStatus)
+
+        // Both targets 0 -> hasAnyGoal = false
+        val empty = computeYearlyGoalsProgress(items, year = 2026, movieGoal = 0, seriesGoal = 0, todayCalendar = midYearCal)
+        assertFalse(empty.hasAnyGoal)
+    }
+
+    @Test
+    fun `TitleCardSharer buildShareText formats metadata quote progress and TMDB link`() {
+        val watchingShow = MediaItem(
+            id = "tv_1",
+            tmdbId = 95396L,
+            title = "Severance",
+            releaseYear = "2022",
+            mediaType = "tv",
+            category = MediaCategory.TV_SHOW.value,
+            bucket = MediaBucket.WATCHING.value,
+            personalRating = 5,
+            genres = listOf("Drama", "Mystery", "Sci-Fi"),
+            currentSeason = 2,
+            currentEpisode = 4,
+            seasonsMap = listOf(
+                SeasonInfo(seasonNumber = 1, episodeCount = 9),
+                SeasonInfo(seasonNumber = 2, episodeCount = 10)
+            ),
+            memoryNote = "Right after the ORTBO cliffhanger"
+        )
+
+        val showText = TitleCardSharer.buildShareText(watchingShow, tmdbRating = 8.7)
+        assertTrue(showText.contains("Severance (2022)"))
+        assertTrue(showText.contains("TV Show • Watching • ★ 5/5 • TMDB 8.7"))
+        assertTrue(showText.contains("Progress: ${watchingShow.progressSummary()}"))
+        assertTrue(showText.contains("Genres: Drama, Mystery, Sci-Fi"))
+        assertTrue(showText.contains("\"Right after the ORTBO cliffhanger\""))
+        assertTrue(showText.contains("https://www.themoviedb.org/tv/95396"))
+        assertTrue(showText.contains("Tracked with WatchVault"))
+
+        val reviewedMovie = MediaItem(
+            id = "mv_1",
+            tmdbId = 693134L,
+            title = "Dune: Part Two",
+            releaseYear = "2024",
+            mediaType = "movie",
+            category = MediaCategory.MOVIE.value,
+            bucket = MediaBucket.WATCHED.value,
+            personalRating = 5,
+            memoryNote = "Ignored fallback note",
+            personalReview = "Monumental sci-fi cinema."
+        )
+        val movieText = TitleCardSharer.buildShareText(reviewedMovie)
+        assertTrue(movieText.contains("\"Monumental sci-fi cinema.\""))
+        assertFalse(movieText.contains("Ignored fallback note"))
+        assertFalse(movieText.contains("Progress:"))
+        assertTrue(movieText.contains("https://www.themoviedb.org/movie/693134"))
     }
 }

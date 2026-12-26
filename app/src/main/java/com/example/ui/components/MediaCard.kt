@@ -93,6 +93,8 @@ import com.example.ui.theme.VaultSurface
 import com.example.ui.theme.VaultSurfaceElevated
 import com.example.ui.theme.VaultTextMuted
 import com.example.ui.theme.VaultTextPrimary
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.ui.theme.VaultTextSecondary
 import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
@@ -199,7 +201,7 @@ fun MediaCard(
 
     SwipeToDismissBox(
         state = dismissState,
-        gesturesEnabled = !selectionMode,
+        gesturesEnabled = !selectionMode && !isEditingNoteInline,
         modifier = modifier.fillMaxWidth(),
         backgroundContent = {
             val direction = dismissState.dismissDirection
@@ -391,7 +393,7 @@ fun MediaCard(
                                     onDismissRequest = { menuExpanded = false }
                                 ) {
                                     DropdownMenuItem(
-                                        text = { Text("Title Details & Franchise") },
+                                        text = { Text(stringResource(R.string.card_menu_details)) },
                                         leadingIcon = {
                                             Icon(Icons.Filled.Info, contentDescription = null)
                                         },
@@ -401,7 +403,7 @@ fun MediaCard(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Edit Details & Tags") },
+                                        text = { Text(stringResource(R.string.card_menu_edit)) },
                                         leadingIcon = {
                                             Icon(Icons.Filled.EditNote, contentDescription = null)
                                         },
@@ -414,7 +416,7 @@ fun MediaCard(
                                         .filter { it != bucket }
                                         .forEach { target ->
                                             DropdownMenuItem(
-                                                text = { Text("Move to ${target.label}") },
+                                                text = { Text(stringResource(R.string.card_menu_move_to, target.label)) },
                                                 onClick = {
                                                     menuExpanded = false
                                                     onMoveToBucket(target)
@@ -422,7 +424,7 @@ fun MediaCard(
                                             )
                                         }
                                     DropdownMenuItem(
-                                        text = { Text("Remove from Vault", color = VaultCrimson) },
+                                        text = { Text(stringResource(R.string.card_menu_remove), color = VaultCrimson) },
                                         leadingIcon = {
                                             Icon(
                                                 Icons.Filled.DeleteOutline,
@@ -743,7 +745,10 @@ fun MediaCard(
                         ) {
                             if (item.mediaType == "tv" && onMinusOneEp != null) {
                                 OutlinedButton(
-                                    onClick = onMinusOneEp,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onMinusOneEp()
+                                    },
                                     enabled = item.currentEpisode > 0 || item.currentSeason > 1,
                                     modifier = Modifier
                                         .height(48.dp)
@@ -762,7 +767,10 @@ fun MediaCard(
                                 }
                             }
                             Button(
-                                onClick = onPlusOneEp,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onPlusOneEp()
+                                },
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
@@ -792,7 +800,10 @@ fun MediaCard(
                     if (onMoveToWatchingFromWaiting != null) {
                         Spacer(modifier = Modifier.height(10.dp))
                         Button(
-                            onClick = onMoveToWatchingFromWaiting,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onMoveToWatchingFromWaiting()
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
@@ -820,7 +831,10 @@ fun MediaCard(
                     if (onStartWatching != null) {
                         Spacer(modifier = Modifier.height(10.dp))
                         Button(
-                            onClick = onStartWatching,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onStartWatching()
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
@@ -848,7 +862,10 @@ fun MediaCard(
                     if (onRewatchClick != null) {
                         Spacer(modifier = Modifier.height(10.dp))
                         OutlinedButton(
-                            onClick = onRewatchClick,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onRewatchClick()
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)

@@ -1,12 +1,6 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,30 +8,20 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.DonutLarge
-import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -45,13 +29,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,55 +41,32 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.backup.WrappedAnalytics
 import com.example.data.backup.WrappedCardSharer
 import com.example.data.backup.WrappedCardTheme
-import com.example.data.backup.WrappedSummaryData
 import com.example.model.MediaBucket
 import com.example.model.MediaCategory
 import com.example.model.MediaItem
 import com.example.ui.theme.VaultAmber
-import com.example.ui.theme.VaultBackground
 import com.example.ui.theme.VaultCrimson
 import com.example.ui.theme.VaultEmerald
 import com.example.ui.theme.VaultGlassSpecularStart
 import com.example.ui.theme.VaultIndigo
 import com.example.ui.theme.VaultIndigoSoft
-import com.example.ui.theme.VaultSurface
 import com.example.ui.theme.VaultSurfaceElevated
 import com.example.ui.theme.VaultTextMuted
 import com.example.ui.theme.VaultTextPrimary
 import com.example.ui.theme.VaultTextSecondary
 import java.util.Locale
-import kotlin.math.atan2
-import kotlin.math.hypot
-import kotlin.math.roundToInt
 
 private enum class StatsScope(val label: String) {
     WATCHED("Watched"),
     ALL_VAULT("All Vault")
 }
-
-private data class GenreStat(
-    val genre: String,
-    val movieCount: Int,
-    val tvCount: Int,
-    val totalCount: Int,
-    val color: Color
-)
 
 private data class VaultSummaryStats(
     val total: Int,
@@ -127,21 +85,13 @@ private data class VaultSummaryStats(
     val comparisonBars: List<GenreStat>
 )
 
-private val GenreChartPalette = listOf(
-    Color(0xFFE50914), // Crimson
-    Color(0xFF6366F1), // Indigo
-    Color(0xFF10B981), // Emerald
-    Color(0xFFF59E0B), // Amber
-    Color(0xFF06B6D4), // Cyan
-    Color(0xFFA855F7), // Violet
-    Color(0xFFF43F5E)  // Rose ("Other" or 7th)
-)
-
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun VaultStatsSheet(
     items: List<MediaItem>,
     selectedWrappedTheme: WrappedCardTheme = WrappedCardTheme.MIDNIGHT_CINEMA,
+    yearlyWatchGoals: Map<Int, Pair<Int, Int>> = emptyMap(),
+    onSaveWatchGoals: (year: Int, movieGoal: Int, seriesGoal: Int) -> Unit = { _, _, _ -> },
     onSelectWrappedTheme: (WrappedCardTheme) -> Unit = {},
     onPlayWrappedStory: ((Int) -> Unit)? = null,
     onDismiss: () -> Unit
@@ -156,6 +106,17 @@ fun VaultStatsSheet(
         mutableIntStateOf(availableYears.firstOrNull() ?: 2026)
     }
     var showWrappedPreview by remember { mutableStateOf(false) }
+    var showEditGoalsDialog by remember { mutableStateOf(false) }
+
+    val activeGoals = yearlyWatchGoals[selectedRecapYear] ?: (0 to 0)
+    val goalsProgress = remember(items, selectedRecapYear, activeGoals) {
+        computeYearlyGoalsProgress(
+            items = items,
+            year = selectedRecapYear,
+            movieGoal = activeGoals.first,
+            seriesGoal = activeGoals.second
+        )
+    }
 
     val wrappedReport = remember(items, selectedRecapYear) {
         WrappedAnalytics.buildRichReportForYear(items, selectedRecapYear)
@@ -374,6 +335,12 @@ fun VaultStatsSheet(
                     )
                 }
             }
+
+            // Annual Movie & Series Watch Goals
+            YearlyWatchGoalsCard(
+                progress = goalsProgress,
+                onEditGoals = { showEditGoalsDialog = true }
+            )
 
             // 2x2 Summary KPI Grid
             Row(
@@ -735,804 +702,17 @@ fun VaultStatsSheet(
             onDismiss = { showWrappedPreview = false }
         )
     }
-}
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun YearlyRecapSection(
-    availableYears: List<Int>,
-    selectedYear: Int,
-    summary: WrappedSummaryData,
-    selectedTheme: WrappedCardTheme,
-    onSelectTheme: (WrappedCardTheme) -> Unit,
-    onSelectYear: (Int) -> Unit,
-    onPlayWrappedStory: (() -> Unit)?,
-    onPreviewCard: () -> Unit,
-    onShareImage: () -> Unit,
-    onShareText: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("yearly_recap_section"),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.AutoAwesome,
-                    contentDescription = null,
-                    tint = VaultAmber,
-                    modifier = Modifier.size(20.dp)
-                )
-                Text(
-                    text = "Yearly Recap & Wrapped",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = VaultTextPrimary
-                )
+    if (showEditGoalsDialog) {
+        EditWatchGoalsDialog(
+            year = selectedRecapYear,
+            initialMovieGoal = activeGoals.first,
+            initialSeriesGoal = activeGoals.second,
+            onDismiss = { showEditGoalsDialog = false },
+            onSave = { movieGoal, seriesGoal ->
+                onSaveWatchGoals(selectedRecapYear, movieGoal, seriesGoal)
+                showEditGoalsDialog = false
             }
-            PillBadge(
-                text = "${summary.year}",
-                containerColor = VaultCrimson.copy(alpha = 0.22f),
-                contentColor = VaultCrimson
-            )
-        }
-
-        if (availableYears.size > 1) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                availableYears.forEach { year ->
-                    val isSelected = year == selectedYear
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = { onSelectYear(year) },
-                        label = { Text(year.toString()) },
-                        modifier = Modifier.testTag("recap_year_chip_$year"),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = VaultCrimson,
-                            selectedLabelColor = VaultTextPrimary,
-                            containerColor = VaultSurfaceElevated.copy(alpha = 0.65f),
-                            labelColor = VaultTextSecondary
-                        )
-                    )
-                }
-            }
-        }
-
-        GlassSurface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            elevated = true,
-            borderOverride = glassSpecularBorder(width = 1.dp, accentGlow = VaultCrimson.copy(alpha = 0.65f))
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                VaultCrimson.copy(alpha = 0.14f),
-                                VaultIndigo.copy(alpha = 0.18f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    Column {
-                        Text(
-                            text = "${summary.year} Watch Time",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = VaultTextSecondary
-                        )
-                        Text(
-                            text = summary.totalHoursFormatted,
-                            style = MaterialTheme.typography.headlineLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = VaultTextPrimary
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = summary.daysEquivalent,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = VaultIndigoSoft,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "${summary.titlesCount} titles • ${summary.episodesLogged} eps",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = VaultTextSecondary
-                        )
-                    }
-                }
-
-                if (summary.topGenres.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        summary.topGenres.forEachIndexed { idx, (genre, count) ->
-                            PillBadge(
-                                text = "#${idx + 1} $genre ($count)",
-                                containerColor = VaultSurfaceElevated,
-                                contentColor = if (idx == 0) VaultAmber else VaultTextPrimary
-                            )
-                        }
-                    }
-                }
-
-                if (!summary.topRatedTitle.isNullOrBlank() && summary.topRatedStars > 0) {
-                    Text(
-                        text = "Standout Pick: ${summary.topRatedTitle} (★ ${summary.topRatedStars}/5)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = VaultAmber,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                WrappedThemeSwatchesRow(
-                    selectedTheme = selectedTheme,
-                    onSelectTheme = onSelectTheme
-                )
-
-                if (onPlayWrappedStory != null) {
-                    Button(
-                        onClick = onPlayWrappedStory,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("play_wrapped_story_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(selectedTheme.badgeBg),
-                            contentColor = Color(selectedTheme.badgeText)
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Play ${summary.year} Wrapped Story",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onPreviewCard,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("preview_wrapped_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        border = glassSpecularBorder()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Image,
-                            contentDescription = null,
-                            tint = VaultIndigoSoft,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Preview", color = VaultTextPrimary)
-                    }
-                    Button(
-                        onClick = onShareImage,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("share_wrapped_image_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = VaultCrimson,
-                            contentColor = VaultTextPrimary
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Share,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Share Card")
-                    }
-                }
-
-                TextButton(
-                    onClick = onShareText,
-                    modifier = Modifier
-                        .align(Alignment.End)
-                        .height(48.dp)
-                        .testTag("share_wrapped_text_button")
-                ) {
-                    Text("Share as Plain Text Instead", color = VaultIndigoSoft)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WrappedPreviewDialog(
-    summary: WrappedSummaryData,
-    onShareImage: () -> Unit,
-    onShareText: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = frostedDialogContainerColor(),
-        title = {
-            Text("WatchVault ${summary.year} Wrapped", color = VaultTextPrimary)
-        },
-        text = {
-            GlassSurface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("wrapped_card_preview_dialog"),
-                shape = RoundedCornerShape(18.dp),
-                elevated = true,
-                borderOverride = glassSpecularBorder(width = 1.5.dp, accentGlow = VaultCrimson)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    VaultBackground,
-                                    VaultIndigo.copy(alpha = 0.25f),
-                                    VaultBackground
-                                )
-                            )
-                        )
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "WATCHVAULT",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = VaultTextPrimary
-                        )
-                        PillBadge(
-                            text = "${summary.year} WRAPPED",
-                            containerColor = VaultCrimson,
-                            contentColor = VaultTextPrimary
-                        )
-                    }
-
-                    Text(
-                        text = summary.totalHoursFormatted,
-                        style = MaterialTheme.typography.displaySmall,
-                        fontWeight = FontWeight.Bold,
-                        color = VaultTextPrimary
-                    )
-                    Text(
-                        text = "${summary.daysEquivalent} • Top Vibe: ${summary.topCategory}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = VaultIndigoSoft
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        GlassSurface(
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp),
-                            elevated = true
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text(
-                                    text = "${summary.titlesCount}",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = VaultEmerald
-                                )
-                                Text(
-                                    text = "Titles",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = VaultTextSecondary
-                                )
-                            }
-                        }
-                        GlassSurface(
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp),
-                            elevated = true
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text(
-                                    text = "${summary.episodesLogged}",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = VaultCrimson
-                                )
-                                Text(
-                                    text = "Episodes",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = VaultTextSecondary
-                                )
-                            }
-                        }
-                    }
-
-                    if (summary.topGenres.isNotEmpty()) {
-                        Text(
-                            text = "Top Genres: " + summary.topGenres.joinToString(", ") { it.first },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = VaultTextPrimary
-                        )
-                    }
-                    if (!summary.topRatedTitle.isNullOrBlank() && summary.topRatedStars > 0) {
-                        Text(
-                            text = "Standout: ${summary.topRatedTitle} (★ ${summary.topRatedStars}/5)",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = VaultAmber
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onShareImage,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = VaultCrimson,
-                    contentColor = VaultTextPrimary
-                ),
-                modifier = Modifier.testTag("wrapped_dialog_share_image")
-            ) {
-                Text("Share Image")
-            }
-        },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(
-                    onClick = onShareText,
-                    modifier = Modifier.testTag("wrapped_dialog_share_text")
-                ) {
-                    Text("Share Text", color = VaultIndigoSoft)
-                }
-                TextButton(onClick = onDismiss) {
-                    Text("Close", color = VaultTextSecondary)
-                }
-            }
-        }
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun GenreDonutCard(
-    slices: List<GenreStat>,
-    titlesWithGenres: Int,
-    selectedGenre: String?,
-    onSelectGenre: (String) -> Unit
-) {
-    val totalOccurrences = remember(slices) { slices.sumOf { it.totalCount }.coerceAtLeast(1) }
-    var playAnim by remember(slices) { mutableStateOf(false) }
-    LaunchedEffect(slices) { playAnim = true }
-    val sweepProgress by animateFloatAsState(
-        targetValue = if (playAnim) 1f else 0f,
-        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
-        label = "donut_sweep"
-    )
-
-    val selectedStat = remember(slices, selectedGenre) {
-        slices.firstOrNull { it.genre == selectedGenre }
-    }
-    val ringTrackColor = VaultSurfaceElevated.copy(alpha = 0.6f)
-    val centerFillColor = VaultSurface.copy(alpha = 0.72f)
-
-    GlassSurface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("genre_donut_card"),
-        shape = RoundedCornerShape(16.dp),
-        elevated = true
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(196.dp)
-                    .pointerInput(slices) {
-                        detectTapGestures { offset ->
-                            val center = Offset(size.width / 2f, size.height / 2f)
-                            val dx = offset.x - center.x
-                            val dy = offset.y - center.y
-                            val dist = hypot(dx, dy)
-                            val outerRadius = size.width / 2f
-                            val innerRadius = outerRadius * 0.42f
-                            if (dist in innerRadius..outerRadius) {
-                                var angle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
-                                angle = (angle + 90f + 360f) % 360f
-                                var cursor = 0f
-                                slices.forEach { slice ->
-                                    val sweep = (slice.totalCount.toFloat() / totalOccurrences.toFloat()) * 360f
-                                    if (angle >= cursor && angle <= cursor + sweep) {
-                                        onSelectGenre(slice.genre)
-                                        return@detectTapGestures
-                                    }
-                                    cursor += sweep
-                                }
-                            }
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val baseStrokePx = 28.dp.toPx()
-                    val selectedStrokePx = 33.dp.toPx()
-                    val inset = selectedStrokePx / 2f + 2.dp.toPx()
-                    val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
-                    val topLeft = Offset(inset, inset)
-
-                    drawArc(
-                        color = ringTrackColor,
-                        startAngle = 0f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = baseStrokePx, cap = StrokeCap.Butt)
-                    )
-
-                    val gapDegrees = if (slices.size > 1) 2.5f else 0f
-                    var startAngle = -90f
-                    slices.forEach { slice ->
-                        val fullSweep = (slice.totalCount.toFloat() / totalOccurrences.toFloat()) * 360f
-                        val drawSweep = ((fullSweep - gapDegrees).coerceAtLeast(1.5f)) * sweepProgress
-                        val isSelected = selectedGenre == slice.genre
-                        val sliceAlpha = when {
-                            selectedGenre == null -> 1f
-                            isSelected -> 1f
-                            else -> 0.34f
-                        }
-                        drawArc(
-                            color = slice.color.copy(alpha = sliceAlpha),
-                            startAngle = startAngle + (gapDegrees / 2f),
-                            sweepAngle = drawSweep,
-                            useCenter = false,
-                            topLeft = topLeft,
-                            size = arcSize,
-                            style = Stroke(
-                                width = if (isSelected) selectedStrokePx else baseStrokePx,
-                                cap = StrokeCap.Butt
-                            )
-                        )
-                        startAngle += fullSweep
-                    }
-                }
-
-                // Frosted center readout
-                Box(
-                    modifier = Modifier
-                        .size(116.dp)
-                        .clip(CircleShape)
-                        .background(centerFillColor)
-                        .padding(10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        if (selectedStat != null) {
-                            Text(
-                                text = selectedStat.genre,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = VaultTextPrimary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = "${selectedStat.totalCount} title${if (selectedStat.totalCount == 1) "" else "s"}",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = selectedStat.color
-                            )
-                            Text(
-                                text = "${selectedStat.movieCount}M • ${selectedStat.tvCount}TV",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = VaultTextSecondary
-                            )
-                        } else {
-                            Text(
-                                text = "$titlesWithGenres",
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = VaultTextPrimary
-                            )
-                            Text(
-                                text = "${slices.size} genre${if (slices.size == 1) "" else "s"}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = VaultTextSecondary
-                            )
-                            Text(
-                                text = "Tap slice",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = VaultTextMuted
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Interactive Genre Legend Chips
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                slices.forEach { slice ->
-                    val isSelected = selectedGenre == slice.genre
-                    val pct = ((slice.totalCount.toFloat() / totalOccurrences.toFloat()) * 100f).roundToInt()
-                    GlassSurface(
-                        onClick = { onSelectGenre(slice.genre) },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .heightIn(min = 48.dp)
-                            .testTag("genre_legend_${slice.genre}"),
-                        shape = RoundedCornerShape(12.dp),
-                        elevated = !isSelected,
-                        tintColor = if (isSelected) slice.color else null,
-                        borderOverride = if (isSelected) {
-                            glassSpecularBorder(width = 1.2.dp, accentGlow = slice.color)
-                        } else null
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(slice.color)
-                            )
-                            Text(
-                                text = "${slice.genre} ($pct%)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (isSelected) VaultTextPrimary else VaultTextSecondary,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun GenreMovieVsTvCard(
-    bars: List<GenreStat>,
-    selectedGenre: String?,
-    onSelectGenre: (String) -> Unit
-) {
-    val maxTotal = remember(bars) { (bars.maxOfOrNull { it.totalCount } ?: 1).coerceAtLeast(1) }
-
-    GlassSurface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("genre_comparison_bars_card"),
-        shape = RoundedCornerShape(16.dp),
-        elevated = true
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Movies vs. TV & Series",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = VaultTextPrimary
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(VaultEmerald)
-                        )
-                        Text(
-                            text = "Movies",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = VaultTextSecondary
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(VaultCrimson)
-                        )
-                        Text(
-                            text = "TV & Series",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = VaultTextSecondary
-                        )
-                    }
-                }
-            }
-
-            bars.forEach { bar ->
-                val isSelected = selectedGenre == bar.genre
-                val totalFraction by animateFloatAsState(
-                    targetValue = bar.totalCount.toFloat() / maxTotal.toFloat(),
-                    animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
-                    label = "bar_total_${bar.genre}"
-                )
-                val movieRatio = if (bar.totalCount > 0) bar.movieCount.toFloat() / bar.totalCount.toFloat() else 0f
-                val tvRatio = if (bar.totalCount > 0) bar.tvCount.toFloat() / bar.totalCount.toFloat() else 0f
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            if (isSelected) bar.color.copy(alpha = 0.14f) else Color.Transparent
-                        )
-                        .clickable { onSelectGenre(bar.genre) }
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                        .testTag("genre_bar_row_${bar.genre}"),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = bar.genre,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (isSelected) VaultTextPrimary else VaultTextSecondary,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "${bar.movieCount}M • ${bar.tvCount}TV",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = VaultTextPrimary
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(10.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(VaultSurfaceElevated.copy(alpha = 0.72f))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth(totalFraction.coerceIn(0.03f, 1f))
-                                .fillMaxHeight()
-                        ) {
-                            if (movieRatio > 0f) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(movieRatio)
-                                        .fillMaxHeight()
-                                        .background(VaultEmerald)
-                                )
-                            }
-                            if (movieRatio > 0f && tvRatio > 0f) {
-                                Spacer(
-                                    modifier = Modifier
-                                        .width(2.dp)
-                                        .fillMaxHeight()
-                                )
-                            }
-                            if (tvRatio > 0f) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(tvRatio)
-                                        .fillMaxHeight()
-                                        .background(VaultCrimson)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatMetricCard(
-    label: String,
-    value: String,
-    accent: Color,
-    modifier: Modifier = Modifier
-) {
-    GlassSurface(
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        elevated = true
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = accent
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = VaultTextSecondary
-            )
-        }
+        )
     }
 }

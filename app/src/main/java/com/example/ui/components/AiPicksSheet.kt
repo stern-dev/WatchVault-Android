@@ -67,6 +67,8 @@ import com.example.ui.theme.VaultIndigoSoft
 import com.example.ui.theme.VaultSurfaceElevated
 import com.example.ui.theme.VaultTextMuted
 import com.example.ui.theme.VaultTextPrimary
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.ui.theme.VaultTextSecondary
 
 data class HydratedAiPick(
@@ -169,8 +171,8 @@ fun AiPicksSheet(
             OutlinedTextField(
                 value = customPrompt,
                 onValueChange = { if (it.length <= 200) customPrompt = it },
-                label = { Text("Optional craving or vibe") },
-                placeholder = { Text("e.g., Like Severance meets Blade Runner 2049…") },
+                label = { Text(stringResource(R.string.ai_picks_vibe_label)) },
+                placeholder = { Text(stringResource(R.string.ai_picks_vibe_placeholder)) },
                 singleLine = true,
                 trailingIcon = {
                     if (customPrompt.isNotEmpty()) {
@@ -411,7 +413,7 @@ fun AiPicksSheet(
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("In ${existing.bucketEnum().label} • View Details", color = VaultEmerald)
+                                        Text(stringResource(R.string.ai_picks_in_bucket_view, existing.bucketEnum().label), color = VaultEmerald)
                                     }
                                 }
                                 else -> {

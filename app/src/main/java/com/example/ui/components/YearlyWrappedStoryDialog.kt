@@ -68,6 +68,8 @@ import com.example.data.backup.WrappedCardTheme
 import com.example.model.MediaItem
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.VaultTextPrimary
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.ui.theme.VaultTextSecondary
 import kotlinx.coroutines.delay
 
@@ -370,7 +372,7 @@ fun YearlyWrappedStoryDialog(
                                 .height(48.dp)
                                 .testTag("wrapped_story_replay_button")
                         ) {
-                            Text("Replay", color = Color(selectedTheme.accentSecondary))
+                            Text(stringResource(R.string.wrapped_replay), color = Color(selectedTheme.accentSecondary))
                         }
                     }
                 }
@@ -452,7 +454,7 @@ fun YearlyWrappedRevealPopup(
                     contentColor = Color(theme.badgeText)
                 )
             ) {
-                Text("Play Wrapped")
+                Text(stringResource(R.string.wrapped_play))
             }
         },
         dismissButton = {
@@ -462,7 +464,7 @@ fun YearlyWrappedRevealPopup(
                     .height(48.dp)
                     .testTag("auto_wrapped_later_button")
             ) {
-                Text("Maybe Later", color = VaultTextSecondary)
+                Text(stringResource(R.string.wrapped_maybe_later), color = VaultTextSecondary)
             }
         }
     )

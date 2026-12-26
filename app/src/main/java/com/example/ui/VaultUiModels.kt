@@ -25,7 +25,8 @@ sealed interface VaultEvent {
     data class Message(
         val text: String,
         val actionLabel: String? = null,
-        val openCloudBackupOnAction: Boolean = false
+        val openCloudBackupOnAction: Boolean = false,
+        val undoAction: (() -> Unit)? = null
     ) : VaultEvent
     data class SeasonCompleted(val item: MediaItem) : VaultEvent
     data object RequestQuickDriveExport : VaultEvent

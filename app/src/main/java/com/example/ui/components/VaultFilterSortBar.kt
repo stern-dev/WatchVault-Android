@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -32,7 +33,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,10 +45,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.example.R
 import com.example.model.MediaBucket
 import com.example.model.MediaCategory
 import com.example.model.MediaItem
 import com.example.ui.VaultSortOption
+import com.example.ui.theme.VaultAmber
 import com.example.ui.theme.VaultCrimson
 import com.example.ui.theme.VaultEmerald
 import com.example.ui.theme.VaultGlassSpecularStart
@@ -59,6 +67,15 @@ import com.example.ui.theme.VaultTextMuted
 import com.example.ui.theme.VaultTextPrimary
 import com.example.ui.theme.VaultTextSecondary
 import com.google.firebase.Timestamp
+import java.util.Calendar
+
+enum class RatingFilter(val labelResId: Int) {
+    ALL(R.string.filter_rating_all),
+    FIVE_STARS(R.string.filter_rating_5),
+    FOUR_PLUS(R.string.filter_rating_4_plus),
+    THREE_PLUS(R.string.filter_rating_3_plus),
+    UNRATED(R.string.filter_rating_unrated)
+}
 
 @Composable
 fun VaultFilterSortBar(
@@ -68,22 +85,64 @@ fun VaultFilterSortBar(
     availableTags: List<String>,
     selectedPlaylist: String? = null,
     availablePlaylists: List<String> = emptyList(),
+    selectedGenre: String? = null,
+    availableGenres: List<String> = emptyList(),
+    selectedRatingFilter: RatingFilter = RatingFilter.ALL,
+    selectedYear: String? = null,
+    availableYears: List<String> = emptyList(),
     searchQuery: String,
     sortOption: VaultSortOption,
     defaultSearchExpanded: Boolean = false,
+    allVaultItems: List<MediaItem> = emptyList(),
+    onJumpToBucket: ((MediaBucket) -> Unit)? = null,
     onSelectCategory: (MediaCategory?) -> Unit,
     onSelectSourceTag: (String?) -> Unit,
     onSelectPlaylist: (String?) -> Unit = {},
+    onSelectGenre: (String?) -> Unit = {},
+    onSelectRatingFilter: (RatingFilter) -> Unit = {},
+    onSelectYear: (String?) -> Unit = {},
     onManagePlaylists: (() -> Unit)? = null,
     onSearchQueryChange: (String) -> Unit,
     onSelectSortOption: (VaultSortOption) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var searchExpanded by remember(bucket) { mutableStateOf(defaultSearchExpanded || searchQuery.isNotEmpty()) }
+    val extraFilterCount = (if (selectedGenre != null) 1 else 0) +
+        (if (selectedRatingFilter != RatingFilter.ALL) 1 else 0) +
+        (if (selectedYear != null) 1 else 0)
+    var moreFiltersExpanded by remember(bucket) { mutableStateOf(extraFilterCount > 0) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+    val otherBucketMatches = remember(
+        allVaultItems,
+        bucket,
+        searchQuery,
+        selectedCategory,
+        selectedSourceTag,
+        selectedPlaylist,
+        selectedGenre,
+        selectedRatingFilter,
+        selectedYear
+    ) {
+        if (onJumpToBucket == null || allVaultItems.isEmpty() || searchQuery.isBlank()) {
+            emptyList()
+        } else {
+            computeOtherBucketMatchCounts(
+                allItems = allVaultItems,
+                currentBucket = bucket,
+                searchQuery = searchQuery,
+                selectedCategory = selectedCategory,
+                selectedSourceTag = selectedSourceTag,
+                selectedPlaylist = selectedPlaylist,
+                selectedGenre = selectedGenre,
+                selectedRatingFilter = selectedRatingFilter,
+                selectedYear = selectedYear
+            )
+        }
+    }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        // Row 1: Category chips + Sort & Search controls
+        // Row 1: Category chips + Filters toggle + Sort & Search controls
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -99,7 +158,7 @@ fun VaultFilterSortBar(
                     FilterChip(
                         selected = selectedCategory == null,
                         onClick = { onSelectCategory(null) },
-                        label = { Text("All") },
+                        label = { Text(stringResource(R.string.filter_all)) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = VaultCrimson.copy(alpha = 0.85f),
                             selectedLabelColor = VaultTextPrimary,
@@ -133,6 +192,49 @@ fun VaultFilterSortBar(
                         )
                     )
                 }
+                item {
+                    val moreCd = stringResource(R.string.filter_more_cd)
+                    FilterChip(
+                        selected = moreFiltersExpanded || extraFilterCount > 0,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            moreFiltersExpanded = !moreFiltersExpanded
+                        },
+                        label = {
+                            Text(
+                                if (extraFilterCount > 0) {
+                                    stringResource(R.string.filter_more_count, extraFilterCount)
+                                } else {
+                                    stringResource(R.string.filter_more)
+                                }
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Tune,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = VaultAmber.copy(alpha = 0.24f),
+                            selectedLabelColor = VaultAmber,
+                            selectedLeadingIconColor = VaultAmber,
+                            containerColor = VaultSurface.copy(alpha = 0.58f),
+                            labelColor = VaultTextSecondary,
+                            iconColor = VaultTextSecondary
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = moreFiltersExpanded || extraFilterCount > 0,
+                            borderColor = VaultGlassSpecularStart.copy(alpha = 0.35f),
+                            selectedBorderColor = VaultAmber.copy(alpha = 0.7f)
+                        ),
+                        modifier = Modifier
+                            .semantics { contentDescription = moreCd }
+                            .testTag("toggle_more_filters_${bucket.value}")
+                    )
+                }
             }
 
             Box {
@@ -157,12 +259,16 @@ fun VaultFilterSortBar(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Sort,
-                            contentDescription = "Sort titles",
+                            contentDescription = stringResource(R.string.filter_sort_cd),
                             tint = if (sortOption != VaultSortOption.DEFAULT) VaultIndigoSoft else VaultTextSecondary,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = if (sortOption == VaultSortOption.DEFAULT) "Sort" else sortOption.label.substringBefore(" "),
+                            text = if (sortOption == VaultSortOption.DEFAULT) {
+                                stringResource(R.string.filter_sort)
+                            } else {
+                                sortOption.label.substringBefore(" ")
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = if (sortOption != VaultSortOption.DEFAULT) VaultIndigoSoft else VaultTextSecondary,
                             maxLines = 1
@@ -208,9 +314,209 @@ fun VaultFilterSortBar(
             ) {
                 Icon(
                     imageVector = if (searchExpanded) Icons.Filled.Close else Icons.Filled.Search,
-                    contentDescription = if (searchExpanded) "Close vault filter" else "Filter titles in tab",
+                    contentDescription = stringResource(
+                        if (searchExpanded) R.string.filter_close_cd else R.string.filter_open_cd
+                    ),
                     tint = if (searchQuery.isNotBlank() || searchExpanded) VaultCrimson else VaultTextSecondary
                 )
+            }
+        }
+
+        // Collapsible Extra Filters: Genre, Rating, and Year
+        AnimatedVisibility(visible = moreFiltersExpanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("extra_filters_panel_${bucket.value}")
+            ) {
+                // Rating Row
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    item {
+                        Text(
+                            text = stringResource(R.string.filter_rating_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VaultTextMuted
+                        )
+                    }
+                    items(RatingFilter.entries) { ratingOption ->
+                        val isSelected = selectedRatingFilter == ratingOption
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectRatingFilter(if (isSelected && ratingOption != RatingFilter.ALL) RatingFilter.ALL else ratingOption)
+                            },
+                            label = { Text(stringResource(ratingOption.labelResId)) },
+                            modifier = Modifier.testTag("rating_filter_chip_${bucket.value}_${ratingOption.name}"),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = VaultAmber.copy(alpha = 0.28f),
+                                selectedLabelColor = VaultAmber,
+                                containerColor = VaultSurface.copy(alpha = 0.58f),
+                                labelColor = VaultTextSecondary
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isSelected,
+                                borderColor = VaultGlassSpecularStart.copy(alpha = 0.3f),
+                                selectedBorderColor = VaultAmber
+                            )
+                        )
+                    }
+                    if (extraFilterCount > 0) {
+                        item {
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectGenre(null)
+                                    onSelectRatingFilter(RatingFilter.ALL)
+                                    onSelectYear(null)
+                                },
+                                label = { Text(stringResource(R.string.filter_clear_extra)) },
+                                modifier = Modifier.testTag("clear_extra_filters_${bucket.value}"),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = VaultSurface.copy(alpha = 0.58f),
+                                    labelColor = VaultCrimson
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = false,
+                                    borderColor = VaultCrimson.copy(alpha = 0.4f)
+                                )
+                            )
+                        }
+                    }
+                }
+
+                // Genre Row
+                if (availableGenres.isNotEmpty() || selectedGenre != null) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        item {
+                            Text(
+                                text = stringResource(R.string.filter_genre_label),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = VaultTextMuted
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = selectedGenre == null,
+                                onClick = { onSelectGenre(null) },
+                                label = { Text(stringResource(R.string.filter_all_genres)) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = VaultIndigo.copy(alpha = 0.78f),
+                                    selectedLabelColor = VaultTextPrimary,
+                                    containerColor = VaultSurface.copy(alpha = 0.58f),
+                                    labelColor = VaultTextSecondary
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selectedGenre == null,
+                                    borderColor = VaultGlassSpecularStart.copy(alpha = 0.3f),
+                                    selectedBorderColor = VaultIndigoSoft
+                                )
+                            )
+                        }
+                        items(availableGenres, key = { it }) { genre ->
+                            val isSelected = selectedGenre.equals(genre, ignoreCase = true)
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectGenre(if (isSelected) null else genre)
+                                },
+                                label = { Text(genre) },
+                                modifier = Modifier.testTag("genre_filter_chip_${bucket.value}_$genre"),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = VaultIndigo.copy(alpha = 0.78f),
+                                    selectedLabelColor = VaultTextPrimary,
+                                    containerColor = VaultSurface.copy(alpha = 0.58f),
+                                    labelColor = VaultTextSecondary
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = VaultGlassSpecularStart.copy(alpha = 0.3f),
+                                    selectedBorderColor = VaultIndigoSoft
+                                )
+                            )
+                        }
+                    }
+                }
+
+                // Year Row
+                if (availableYears.isNotEmpty() || selectedYear != null) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        item {
+                            Text(
+                                text = stringResource(
+                                    if (bucket == MediaBucket.WATCHED) R.string.filter_year_watched_label
+                                    else R.string.filter_year_label
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = VaultTextMuted
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = selectedYear == null,
+                                onClick = { onSelectYear(null) },
+                                label = { Text(stringResource(R.string.filter_all_years)) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = VaultEmerald.copy(alpha = 0.75f),
+                                    selectedLabelColor = VaultTextPrimary,
+                                    containerColor = VaultSurface.copy(alpha = 0.58f),
+                                    labelColor = VaultTextSecondary
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selectedYear == null,
+                                    borderColor = VaultGlassSpecularStart.copy(alpha = 0.3f),
+                                    selectedBorderColor = VaultEmerald
+                                )
+                            )
+                        }
+                        items(availableYears, key = { it }) { year ->
+                            val isSelected = selectedYear == year
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectYear(if (isSelected) null else year)
+                                },
+                                label = { Text(year) },
+                                modifier = Modifier.testTag("year_filter_chip_${bucket.value}_$year"),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = VaultEmerald.copy(alpha = 0.75f),
+                                    selectedLabelColor = VaultTextPrimary,
+                                    containerColor = VaultSurface.copy(alpha = 0.58f),
+                                    labelColor = VaultTextSecondary
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = VaultGlassSpecularStart.copy(alpha = 0.3f),
+                                    selectedBorderColor = VaultEmerald
+                                )
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -225,7 +531,7 @@ fun VaultFilterSortBar(
                     FilterChip(
                         selected = selectedSourceTag == null,
                         onClick = { onSelectSourceTag(null) },
-                        label = { Text("All Sources") },
+                        label = { Text(stringResource(R.string.filter_all_sources)) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = VaultIndigo.copy(alpha = 0.85f),
                             selectedLabelColor = VaultTextPrimary,
@@ -276,7 +582,7 @@ fun VaultFilterSortBar(
                     FilterChip(
                         selected = selectedPlaylist == null,
                         onClick = { onSelectPlaylist(null) },
-                        label = { Text("All Lists") },
+                        label = { Text(stringResource(R.string.filter_all_lists)) },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
@@ -328,7 +634,7 @@ fun VaultFilterSortBar(
                         FilterChip(
                             selected = false,
                             onClick = onManagePlaylists,
-                            label = { Text("+ Lists") },
+                            label = { Text(stringResource(R.string.filter_manage_lists)) },
                             modifier = Modifier.testTag("manage_playlists_chip_${bucket.value}"),
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = VaultSurface.copy(alpha = 0.58f),
@@ -352,7 +658,7 @@ fun VaultFilterSortBar(
                 onValueChange = onSearchQueryChange,
                 placeholder = {
                     Text(
-                        text = "Filter ${bucket.label.lowercase()} by title, note, or franchise…",
+                        text = stringResource(R.string.filter_placeholder, bucket.label.lowercase()),
                         color = VaultTextMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -371,7 +677,7 @@ fun VaultFilterSortBar(
                         IconButton(onClick = { onSearchQueryChange("") }) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
-                                contentDescription = "Clear filter text",
+                                contentDescription = stringResource(R.string.filter_clear_cd),
                                 tint = VaultTextSecondary
                             )
                         }
@@ -392,6 +698,60 @@ fun VaultFilterSortBar(
                     .testTag("local_filter_input_${bucket.value}")
             )
         }
+
+        // Row 4: Cross-tab Quick Jump matches when filtering
+        AnimatedVisibility(visible = otherBucketMatches.isNotEmpty() && onJumpToBucket != null) {
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("quick_jump_row_${bucket.value}"),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                item {
+                    Text(
+                        text = stringResource(R.string.quick_jump_also_in),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = VaultTextSecondary
+                    )
+                }
+                items(otherBucketMatches, key = { it.first.value }) { (targetBucket, matchCount) ->
+                    val jumpCd = stringResource(R.string.quick_jump_bucket_cd, targetBucket.label, matchCount)
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onJumpToBucket?.invoke(targetBucket)
+                        },
+                        label = {
+                            Text(stringResource(R.string.quick_jump_bucket_count, targetBucket.label, matchCount))
+                        },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = VaultIndigo.copy(alpha = 0.2f),
+                            labelColor = VaultIndigoSoft,
+                            iconColor = VaultIndigoSoft
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = false,
+                            borderColor = VaultIndigoSoft.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .semantics { contentDescription = jumpCd }
+                            .testTag("quick_jump_bucket_${targetBucket.value}")
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -411,8 +771,41 @@ fun ResetFiltersPrompt(
             modifier = Modifier.size(18.dp)
         )
         Spacer(modifier = Modifier.width(6.dp))
-        Text("Reset Filters", color = VaultIndigoSoft)
+        Text(stringResource(R.string.filter_reset), color = VaultIndigoSoft)
     }
+}
+
+fun extractAvailableGenres(items: List<MediaItem>): List<String> =
+    items.flatMap { it.genres }
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinctBy { it.lowercase() }
+        .sortedBy { it.lowercase() }
+
+fun extractFilterYear(item: MediaItem, bucket: MediaBucket): String? {
+    if (bucket == MediaBucket.WATCHED) {
+        val ts = item.completedAt ?: item.updatedAt
+        if (ts != null) {
+            val cal = Calendar.getInstance()
+            cal.time = ts.toDate()
+            val y = cal.get(Calendar.YEAR)
+            if (y in 1900..2100) return y.toString()
+        }
+    }
+    return item.releaseYear.trim().take(4).takeIf { it.length == 4 && it.all(Char::isDigit) }
+}
+
+fun extractAvailableYears(items: List<MediaItem>, bucket: MediaBucket): List<String> =
+    items.mapNotNull { extractFilterYear(it, bucket) }
+        .distinct()
+        .sortedDescending()
+
+fun itemMatchesRatingFilter(item: MediaItem, filter: RatingFilter): Boolean = when (filter) {
+    RatingFilter.ALL -> true
+    RatingFilter.FIVE_STARS -> item.personalRating >= 5
+    RatingFilter.FOUR_PLUS -> item.personalRating >= 4
+    RatingFilter.THREE_PLUS -> item.personalRating >= 3
+    RatingFilter.UNRATED -> item.personalRating <= 0
 }
 
 fun filterAndSortMediaItems(
@@ -422,7 +815,10 @@ fun filterAndSortMediaItems(
     selectedSourceTag: String?,
     searchQuery: String,
     sortOption: VaultSortOption,
-    selectedPlaylist: String? = null
+    selectedPlaylist: String? = null,
+    selectedGenre: String? = null,
+    selectedRatingFilter: RatingFilter = RatingFilter.ALL,
+    selectedYear: String? = null
 ): List<MediaItem> {
     val q = searchQuery.trim()
     val filtered = items.filter { item ->
@@ -431,14 +827,20 @@ fun filterAndSortMediaItems(
         val playlistOk = selectedPlaylist == null || item.playlists.any {
             it.equals(selectedPlaylist, ignoreCase = true)
         }
+        val genreOk = selectedGenre == null || item.genres.any {
+            it.trim().equals(selectedGenre, ignoreCase = true)
+        }
+        val ratingOk = itemMatchesRatingFilter(item, selectedRatingFilter)
+        val yearOk = selectedYear == null || extractFilterYear(item, bucket) == selectedYear
         val queryOk = q.isEmpty() ||
             item.title.contains(q, ignoreCase = true) ||
             item.memoryNote.contains(q, ignoreCase = true) ||
             item.collectionName.orEmpty().contains(q, ignoreCase = true) ||
             item.sequelInfo.orEmpty().contains(q, ignoreCase = true) ||
             item.personalReview.contains(q, ignoreCase = true) ||
+            item.genres.any { it.contains(q, ignoreCase = true) } ||
             item.playlists.any { it.contains(q, ignoreCase = true) }
-        catOk && tagOk && playlistOk && queryOk
+        catOk && tagOk && playlistOk && genreOk && ratingOk && yearOk && queryOk
     }
 
     return when (sortOption) {
@@ -469,5 +871,46 @@ fun filterAndSortMediaItems(
             compareByDescending<MediaItem> { it.personalRating }
                 .thenByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
         )
+    }
+}
+
+/**
+ * Counts how many titles match the current search query (and active category/tag/playlist/genre/rating/year filters)
+ * in every bucket other than [currentBucket], preserving canonical tab order for quick jump chips.
+ */
+fun computeOtherBucketMatchCounts(
+    allItems: List<MediaItem>,
+    currentBucket: MediaBucket,
+    searchQuery: String,
+    selectedCategory: MediaCategory?,
+    selectedSourceTag: String?,
+    selectedPlaylist: String?,
+    selectedGenre: String? = null,
+    selectedRatingFilter: RatingFilter = RatingFilter.ALL,
+    selectedYear: String? = null
+): List<Pair<MediaBucket, Int>> {
+    if (searchQuery.trim().isEmpty()) return emptyList()
+    val otherBuckets = listOf(
+        MediaBucket.WATCHING,
+        MediaBucket.WAITING,
+        MediaBucket.UP_NEXT,
+        MediaBucket.WATCHED
+    ).filter { it != currentBucket }
+
+    return otherBuckets.mapNotNull { targetBucket ->
+        val bucketItems = allItems.filter { it.bucket == targetBucket.value }
+        val matches = filterAndSortMediaItems(
+            items = bucketItems,
+            bucket = targetBucket,
+            selectedCategory = selectedCategory,
+            selectedSourceTag = selectedSourceTag,
+            searchQuery = searchQuery,
+            sortOption = VaultSortOption.DEFAULT,
+            selectedPlaylist = selectedPlaylist,
+            selectedGenre = selectedGenre,
+            selectedRatingFilter = selectedRatingFilter,
+            selectedYear = selectedYear
+        )
+        if (matches.isNotEmpty()) targetBucket to matches.size else null
     }
 }

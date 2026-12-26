@@ -42,6 +42,8 @@ import com.example.ui.theme.VaultEmerald
 import com.example.ui.theme.VaultIndigo
 import com.example.ui.theme.VaultIndigoSoft
 import com.example.ui.theme.VaultTextPrimary
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.ui.theme.VaultTextSecondary
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -166,7 +168,7 @@ fun BatchSelectionBar(
             onDismissRequest = { showMoveDialog = false },
             containerColor = frostedDialogContainerColor(),
             title = {
-                Text("Move $selectedCount Title(s)", color = VaultTextPrimary)
+                Text(stringResource(R.string.batch_move_title, selectedCount), color = VaultTextPrimary)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -207,7 +209,7 @@ fun BatchSelectionBar(
             },
             confirmButton = {
                 TextButton(onClick = { showMoveDialog = false }) {
-                    Text("Cancel", color = VaultTextSecondary)
+                    Text(stringResource(R.string.common_cancel), color = VaultTextSecondary)
                 }
             }
         )
@@ -218,7 +220,7 @@ fun BatchSelectionBar(
             onDismissRequest = { showTagDialog = false },
             containerColor = frostedDialogContainerColor(),
             title = {
-                Text("Tag $selectedCount Title(s)", color = VaultTextPrimary)
+                Text(stringResource(R.string.batch_tag_title, selectedCount), color = VaultTextPrimary)
             },
             text = {
                 FlowRow(
@@ -264,7 +266,7 @@ fun BatchSelectionBar(
             },
             confirmButton = {
                 TextButton(onClick = { showTagDialog = false }) {
-                    Text("Cancel", color = VaultTextSecondary)
+                    Text(stringResource(R.string.common_cancel), color = VaultTextSecondary)
                 }
             }
         )
@@ -275,7 +277,7 @@ fun BatchSelectionBar(
             onDismissRequest = { showPlaylistDialog = false },
             containerColor = frostedDialogContainerColor(),
             title = {
-                Text("Playlists for $selectedCount Title(s)", color = VaultTextPrimary)
+                Text(stringResource(R.string.batch_playlists_title, selectedCount), color = VaultTextPrimary)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -306,7 +308,7 @@ fun BatchSelectionBar(
                                         },
                                         modifier = Modifier.testTag("batch_playlist_remove_$playlist")
                                     ) {
-                                        Text("Remove", color = VaultCrimson)
+                                        Text(stringResource(R.string.common_remove), color = VaultCrimson)
                                     }
                                     Button(
                                         onClick = {
@@ -319,7 +321,7 @@ fun BatchSelectionBar(
                                         ),
                                         modifier = Modifier.testTag("batch_playlist_add_$playlist")
                                     ) {
-                                        Text("Add")
+                                        Text(stringResource(R.string.common_add))
                                     }
                                 }
                             }
@@ -329,7 +331,7 @@ fun BatchSelectionBar(
             },
             confirmButton = {
                 TextButton(onClick = { showPlaylistDialog = false }) {
-                    Text("Cancel", color = VaultTextSecondary)
+                    Text(stringResource(R.string.common_cancel), color = VaultTextSecondary)
                 }
             }
         )
@@ -340,7 +342,7 @@ fun BatchSelectionBar(
             onDismissRequest = { showDeleteConfirm = false },
             containerColor = frostedDialogContainerColor(),
             title = {
-                Text("Remove $selectedCount Title(s)?", color = VaultTextPrimary)
+                Text(stringResource(R.string.batch_remove_title, selectedCount), color = VaultTextPrimary)
             },
             text = {
                 Text(
@@ -361,12 +363,12 @@ fun BatchSelectionBar(
                     ),
                     modifier = Modifier.testTag("batch_confirm_delete_button")
                 ) {
-                    Text("Remove")
+                    Text(stringResource(R.string.common_remove))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("Cancel", color = VaultTextSecondary)
+                    Text(stringResource(R.string.common_cancel), color = VaultTextSecondary)
                 }
             }
         )

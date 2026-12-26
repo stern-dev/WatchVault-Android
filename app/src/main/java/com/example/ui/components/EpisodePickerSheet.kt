@@ -48,6 +48,8 @@ import com.example.ui.theme.VaultGlassSpecularStart
 import com.example.ui.theme.VaultIndigo
 import com.example.ui.theme.VaultSurfaceElevated
 import com.example.ui.theme.VaultTextPrimary
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.ui.theme.VaultTextSecondary
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -162,7 +164,7 @@ fun EpisodePickerSheet(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     modifier = Modifier.height(36.dp)
                 ) {
-                    Text("Not Started (E00)", style = MaterialTheme.typography.labelSmall)
+                    Text(stringResource(R.string.episode_picker_not_started), style = MaterialTheme.typography.labelSmall)
                 }
             }
 

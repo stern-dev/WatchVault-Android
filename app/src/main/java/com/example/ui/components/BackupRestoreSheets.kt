@@ -80,6 +80,8 @@ import com.example.ui.theme.VaultSurface
 import com.example.ui.theme.VaultSurfaceElevated
 import com.example.ui.theme.VaultTextMuted
 import com.example.ui.theme.VaultTextPrimary
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.ui.theme.VaultTextSecondary
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -202,7 +204,7 @@ fun CloudBackupVaultCard(
                             onClick = onDisconnectDrive,
                             modifier = Modifier.testTag("disconnect_drive_button")
                         ) {
-                            Text("Disconnect", color = VaultTextSecondary)
+                            Text(stringResource(R.string.backup_disconnect), color = VaultTextSecondary)
                         }
                     }
                 }
@@ -246,7 +248,7 @@ fun CloudBackupVaultCard(
                         strokeWidth = 2.dp
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Encrypting & Uploading…")
+                    Text(stringResource(R.string.backup_encrypting_uploading))
                 } else {
                     Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
@@ -321,7 +323,7 @@ fun CloudBackupVaultCard(
                 ) {
                     Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Share JSON", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(stringResource(R.string.backup_share_json), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
                 OutlinedButton(
@@ -341,7 +343,7 @@ fun CloudBackupVaultCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Save File", color = VaultTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(stringResource(R.string.backup_save_file), color = VaultTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 
@@ -363,7 +365,7 @@ fun CloudBackupVaultCard(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Import Backup (.json)", color = VaultTextPrimary)
+                Text(stringResource(R.string.backup_import_json), color = VaultTextPrimary)
             }
         }
     }
@@ -445,7 +447,7 @@ internal fun DriveSnapshotRow(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Restore", color = VaultTextPrimary)
+                        Text(stringResource(R.string.backup_restore), color = VaultTextPrimary)
                     }
                 }
                 IconButton(
@@ -540,7 +542,7 @@ fun SecureBackupExportDialog(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Include Playlists & Tags", style = MaterialTheme.typography.titleSmall, color = VaultTextPrimary)
+                        Text(stringResource(R.string.backup_include_playlists_tags), style = MaterialTheme.typography.titleSmall, color = VaultTextPrimary)
                         Text(
                             "Bundle custom playlists & source tags alongside titles.",
                             style = MaterialTheme.typography.bodySmall,
@@ -570,7 +572,7 @@ fun SecureBackupExportDialog(
                                 tint = VaultIndigo,
                                 modifier = Modifier.size(16.dp)
                             )
-                            Text("Passphrase Encryption", style = MaterialTheme.typography.titleSmall, color = VaultTextPrimary)
+                            Text(stringResource(R.string.backup_passphrase_encryption), style = MaterialTheme.typography.titleSmall, color = VaultTextPrimary)
                         }
                         Text(
                             "Encrypt library with AES-256-GCM before saving.",
@@ -590,7 +592,7 @@ fun SecureBackupExportDialog(
                     OutlinedTextField(
                         value = passphrase,
                         onValueChange = { passphrase = it },
-                        label = { Text("Passphrase (min 4 chars)") },
+                        label = { Text(stringResource(R.string.backup_passphrase_min_label)) },
                         singleLine = true,
                         visualTransformation = if (showPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -610,7 +612,7 @@ fun SecureBackupExportDialog(
                     OutlinedTextField(
                         value = confirmPassphrase,
                         onValueChange = { confirmPassphrase = it },
-                        label = { Text("Confirm Passphrase") },
+                        label = { Text(stringResource(R.string.backup_passphrase_confirm_label)) },
                         singleLine = true,
                         isError = confirmPassphrase.isNotEmpty() && passphraseMismatch,
                         visualTransformation = if (showPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
@@ -637,8 +639,8 @@ fun SecureBackupExportDialog(
                     OutlinedTextField(
                         value = passphraseHint,
                         onValueChange = { if (it.length <= 120) passphraseHint = it },
-                        label = { Text("Optional Passphrase Hint") },
-                        placeholder = { Text("e.g., Childhood pet + birth year", color = VaultTextMuted) },
+                        label = { Text(stringResource(R.string.backup_passphrase_hint_label)) },
+                        placeholder = { Text(stringResource(R.string.backup_passphrase_hint_placeholder), color = VaultTextMuted) },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -671,7 +673,7 @@ fun SecureBackupExportDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = VaultTextSecondary)
+                Text(stringResource(R.string.common_cancel), color = VaultTextSecondary)
             }
         }
     )
@@ -699,7 +701,7 @@ fun PassphraseDecryptDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(Icons.Filled.LockOpen, contentDescription = null, tint = VaultIndigo)
-                Text("Unlock Encrypted Backup", color = VaultTextPrimary)
+                Text(stringResource(R.string.backup_unlock_title), color = VaultTextPrimary)
             }
         },
         text = {
@@ -743,7 +745,7 @@ fun PassphraseDecryptDialog(
                 OutlinedTextField(
                     value = passphrase,
                     onValueChange = { passphrase = it },
-                    label = { Text("Backup Passphrase") },
+                    label = { Text(stringResource(R.string.backup_passphrase_label)) },
                     singleLine = true,
                     enabled = !pending.isDecrypting,
                     visualTransformation = if (showPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
@@ -780,15 +782,15 @@ fun PassphraseDecryptDialog(
                 if (pending.isDecrypting) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), color = VaultTextPrimary, strokeWidth = 2.dp)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Decrypting…")
+                    Text(stringResource(R.string.backup_decrypting))
                 } else {
-                    Text("Unlock & Preview")
+                    Text(stringResource(R.string.backup_unlock_preview))
                 }
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !pending.isDecrypting) {
-                Text("Cancel", color = VaultTextSecondary)
+                Text(stringResource(R.string.common_cancel), color = VaultTextSecondary)
             }
         }
     )
@@ -811,7 +813,7 @@ fun RestoreDiffPreviewDialog(
     AlertDialog(
         onDismissRequest = { if (!preview.isCommitting) onDismiss() },
         containerColor = frostedDialogContainerColor(),
-        title = { Text("Restore Backup Preview", color = VaultTextPrimary) },
+        title = { Text(stringResource(R.string.backup_restore_preview_title), color = VaultTextPrimary) },
         text = {
             Column(
                 modifier = Modifier
@@ -935,7 +937,7 @@ fun RestoreDiffPreviewDialog(
                 if (preview.isCommitting) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), color = VaultTextPrimary, strokeWidth = 2.dp)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Restoring…")
+                    Text(stringResource(R.string.backup_restoring))
                 } else {
                     Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -945,7 +947,7 @@ fun RestoreDiffPreviewDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !preview.isCommitting) {
-                Text("Cancel", color = VaultTextSecondary)
+                Text(stringResource(R.string.common_cancel), color = VaultTextSecondary)
             }
         }
     )
@@ -1033,7 +1035,7 @@ fun DeleteSnapshotConfirmDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = frostedDialogContainerColor(),
-        title = { Text("Delete Cloud Snapshot?", color = VaultTextPrimary) },
+        title = { Text(stringResource(R.string.backup_delete_snapshot_title), color = VaultTextPrimary) },
         text = {
             Text(
                 text = "Remove \"${snapshot.fileName}\" from your Google Drive app folder? Your active WatchVault library will not be affected.",
@@ -1047,12 +1049,12 @@ fun DeleteSnapshotConfirmDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = VaultCrimson, contentColor = VaultTextPrimary),
                 modifier = Modifier.testTag("confirm_delete_snapshot_button")
             ) {
-                Text("Delete")
+                Text(stringResource(R.string.common_delete))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = VaultTextSecondary)
+                Text(stringResource(R.string.common_cancel), color = VaultTextSecondary)
             }
         }
     )

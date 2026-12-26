@@ -1049,6 +1049,34 @@ class MediaRepository(
         }
     }
 
+    suspend fun restoreItems(
+        userId: String,
+        items: List<MediaItem>
+    ): Result<Int> {
+        if (items.isEmpty()) return Result.success(0)
+        val colPath = "users/$userId/media_items"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Signed-in user changed; refusing cross-user write." }
+            val col = itemsCollection(uid)
+            items.chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { snapshot ->
+                    val docId = snapshot.id.ifBlank { docIdFor(snapshot.mediaType, snapshot.tmdbId) }
+                    val clean = snapshot.copy(id = docId, userId = uid)
+                    batch.set(col.document(docId), clean.toRestoreMap(uid))
+                }
+                batch.commit().await()
+            }
+            Result.success(items.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, colPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun importBackupItems(
         userId: String,
         importedItems: List<MediaItem>,

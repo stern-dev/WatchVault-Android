@@ -29,15 +29,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
@@ -47,15 +44,11 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Password
-import androidx.compose.material.icons.filled.RadioButtonChecked
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -71,8 +64,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -87,7 +78,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -95,8 +85,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -124,7 +112,6 @@ import com.example.ui.theme.VaultTextMuted
 import com.example.ui.theme.VaultTextPrimary
 import com.example.ui.theme.VaultTextSecondary
 import com.example.ui.theme.VaultThemePreset
-import com.example.ui.theme.paletteForPreset
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -1111,496 +1098,5 @@ fun SettingsScreen(
             }
         )
     }
-}
-
-@Composable
-private fun SettingsToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    enabled: Boolean = true,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = if (enabled) VaultTextPrimary else VaultTextMuted
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (enabled) VaultTextSecondary else VaultTextMuted
-            )
-        }
-        Switch(
-            checked = checked,
-            enabled = enabled,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = VaultIndigo)
-        )
-    }
-}
-
-@Composable
-private fun SettingsSectionCard(
-    title: String,
-    content: @Composable () -> Unit
-) {
-    GlassSurface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = VaultTextPrimary
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            content()
-        }
-    }
-}
-
-@Composable
-private fun ChangePinDialog(
-    isCreateFlow: Boolean = false,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit
-) {
-    val context = LocalContext.current
-    var pin1 by remember { mutableStateOf("") }
-    var pin2 by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = frostedDialogContainerColor(),
-        title = {
-            Text(
-                stringResource(
-                    if (isCreateFlow) R.string.pin_create_dialog_title
-                    else R.string.settings_pin_dialog_title
-                ),
-                color = VaultTextPrimary
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (isCreateFlow) {
-                    Text(
-                        text = stringResource(R.string.pin_create_dialog_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = VaultTextSecondary
-                    )
-                }
-                OutlinedTextField(
-                    value = pin1,
-                    onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pin1 = it },
-                    label = { Text(stringResource(R.string.settings_pin_new_label)) },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("pin_dialog_first_input")
-                )
-                OutlinedTextField(
-                    value = pin2,
-                    onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pin2 = it },
-                    label = { Text(stringResource(R.string.settings_pin_confirm_label)) },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("pin_dialog_confirm_input")
-                )
-                if (error != null) {
-                    Text(
-                        text = error.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = VaultCrimson
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    when {
-                        pin1.length != 4 -> error = context.getString(R.string.settings_pin_error_length)
-                        pin1 != pin2 -> error = context.getString(R.string.settings_pin_error_mismatch)
-                        else -> onConfirm(pin1)
-                    }
-                },
-                modifier = Modifier.testTag("pin_dialog_confirm_button"),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = VaultCrimson,
-                    contentColor = VaultTextPrimary
-                )
-            ) {
-                Text(
-                    stringResource(
-                        if (isCreateFlow) R.string.pin_create_confirm_button
-                        else R.string.settings_pin_update
-                    )
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.common_cancel), color = VaultTextSecondary)
-            }
-        }
-    )
-}
-
-@Composable
-private fun DeleteAccountDialog(
-    itemCount: Int,
-    hasDriveConnected: Boolean,
-    isDeleting: Boolean,
-    currentStep: AccountDeletionStep?,
-    errorMessage: String?,
-    onDismiss: () -> Unit,
-    onConfirm: (deleteDriveBackups: Boolean) -> Unit
-) {
-    var confirmText by remember { mutableStateOf("") }
-    var deleteDriveBackups by remember(hasDriveConnected) { mutableStateOf(false) }
-    val canConfirm = !isDeleting && confirmText.trim().equals("DELETE", ignoreCase = false)
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = frostedDialogContainerColor(),
-        title = {
-            Text(
-                text = stringResource(R.string.account_delete_dialog_title),
-                color = VaultTextPrimary
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = stringResource(R.string.account_delete_dialog_body, itemCount),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = VaultTextSecondary
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(enabled = !isDeleting) { deleteDriveBackups = !deleteDriveBackups }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Checkbox(
-                        checked = deleteDriveBackups,
-                        onCheckedChange = if (isDeleting) null else { checked -> deleteDriveBackups = checked },
-                        colors = CheckboxDefaults.colors(checkedColor = VaultCrimson),
-                        modifier = Modifier.testTag("delete_account_drive_checkbox")
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.account_delete_drive_checkbox),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                            color = VaultTextPrimary
-                        )
-                        Text(
-                            text = stringResource(R.string.account_delete_drive_count_hint),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = VaultTextMuted
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = confirmText,
-                    onValueChange = { if (!isDeleting) confirmText = it.uppercase().take(12) },
-                    enabled = !isDeleting,
-                    label = { Text(stringResource(R.string.account_delete_confirm_hint)) },
-                    placeholder = { Text(stringResource(R.string.account_delete_confirm_placeholder)) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("delete_account_confirm_input")
-                )
-
-                if (isDeleting && currentStep != null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = VaultCrimson
-                        )
-                        Text(
-                            text = stringResource(
-                                when (currentStep) {
-                                    AccountDeletionStep.DRIVE_BACKUPS -> R.string.account_delete_step_drive
-                                    AccountDeletionStep.REAUTH_CHECK -> R.string.account_delete_step_reauth
-                                    AccountDeletionStep.CLOUD_DATA -> R.string.account_delete_step_cloud
-                                    AccountDeletionStep.AUTH_DELETE -> R.string.account_delete_step_auth
-                                    AccountDeletionStep.LOCAL_CLEANUP -> R.string.account_delete_step_local
-                                }
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = VaultTextPrimary
-                        )
-                    }
-                }
-
-                if (!errorMessage.isNullOrBlank()) {
-                    Text(
-                        text = errorMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = VaultCrimson,
-                        modifier = Modifier.testTag("delete_account_error_text")
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(deleteDriveBackups) },
-                enabled = canConfirm,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = VaultCrimson,
-                    contentColor = VaultTextPrimary
-                ),
-                modifier = Modifier.testTag("delete_account_confirm_button")
-            ) {
-                Text(stringResource(R.string.account_delete_confirm_button))
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                enabled = !isDeleting
-            ) {
-                Text(stringResource(R.string.common_cancel), color = VaultTextSecondary)
-            }
-        }
-    )
-}
-
-@Composable
-private fun ThemeSwatchCard(
-    preset: VaultThemePreset,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val palette = remember(preset) { paletteForPreset(preset) }
-
-    GlassSurface(
-        onClick = onClick,
-        modifier = modifier.testTag("theme_swatch_${preset.storageKey}"),
-        shape = RoundedCornerShape(14.dp),
-        elevated = true,
-        borderOverride = if (isSelected) {
-            glassSpecularBorder(width = 2.dp, accentGlow = VaultCrimson)
-        } else null
-    ) {
-        Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // Mini UI Swatch Preview (with glass + ambient glow preview)
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-                shape = RoundedCornerShape(10.dp),
-                color = palette.background,
-                border = BorderStroke(
-                    1.dp,
-                    Brush.linearGradient(listOf(palette.glassSpecularStart, palette.glassSpecularEnd))
-                )
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(palette.ambientOrbPrimary, palette.ambientOrbSecondary, Color.Transparent)
-                            )
-                        )
-                        .padding(6.dp)
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(24.dp)
-                            .align(Alignment.TopCenter),
-                        shape = RoundedCornerShape(6.dp),
-                        color = palette.glassFillTop,
-                        border = BorderStroke(
-                            0.75.dp,
-                            Brush.linearGradient(listOf(palette.glassSpecularStart, palette.glassSpecularEnd))
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(16.dp)
-                                    .height(5.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(palette.primary)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .width(10.dp)
-                                    .height(5.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(palette.secondary)
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(horizontal = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(palette.primary)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(palette.secondarySoft)
-                        )
-                    }
-
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Filled.CheckCircle,
-                            contentDescription = stringResource(R.string.settings_theme_active_cd, preset.displayName),
-                            tint = palette.primary,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .align(Alignment.BottomEnd)
-                        )
-                    }
-                }
-            }
-
-            Column {
-                Text(
-                    text = preset.displayName,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                    color = VaultTextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = preset.subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = VaultTextMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun StreamingRegionPickerDialog(
-    currentRegion: String,
-    resolvedRegion: String,
-    onSelectRegion: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = frostedDialogContainerColor(),
-        title = {
-            Column {
-                Text(stringResource(R.string.settings_region_dialog_title), color = VaultTextPrimary)
-                Text(
-                    text = stringResource(R.string.settings_region_dialog_subtitle, resolvedRegion),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = VaultTextSecondary
-                )
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(340.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                TmdbDiscoveryCatalog.supportedRegions.forEach { (code, label) ->
-                    val isSelected = currentRegion.equals(code, ignoreCase = true)
-                    GlassSurface(
-                        onClick = { onSelectRegion(code) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("region_option_${code.ifBlank { "auto" }}"),
-                        shape = RoundedCornerShape(10.dp),
-                        elevated = isSelected,
-                        tintColor = if (isSelected) VaultCrimson else null,
-                        borderOverride = if (isSelected) {
-                            glassSpecularBorder(width = 1.dp, accentGlow = VaultCrimson)
-                        } else null
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isSelected) Icons.Filled.RadioButtonChecked else Icons.Filled.RadioButtonUnchecked,
-                                contentDescription = stringResource(
-                                    if (isSelected) R.string.settings_region_selected_cd
-                                    else R.string.settings_region_select_cd,
-                                    label
-                                ),
-                                tint = if (isSelected) VaultCrimson else VaultTextMuted,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = VaultTextPrimary
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.common_close), color = VaultTextSecondary)
-            }
-        }
-    )
 }
 

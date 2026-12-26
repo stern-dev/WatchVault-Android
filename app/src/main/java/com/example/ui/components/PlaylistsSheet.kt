@@ -67,6 +67,8 @@ import com.example.ui.theme.VaultIndigoSoft
 import com.example.ui.theme.VaultSurfaceElevated
 import com.example.ui.theme.VaultTextMuted
 import com.example.ui.theme.VaultTextPrimary
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.ui.theme.VaultTextSecondary
 
 private val SuggestedPlaylistNames = listOf(
@@ -165,7 +167,7 @@ fun PlaylistsSheet(
                             onClick = { onApplyPlaylistFilter(null) },
                             modifier = Modifier.testTag("playlists_clear_filter_button")
                         ) {
-                            Text("Clear Filter", color = VaultCrimson)
+                            Text(stringResource(R.string.playlists_clear_filter), color = VaultCrimson)
                         }
                     }
                 }
@@ -180,7 +182,7 @@ fun PlaylistsSheet(
                     OutlinedTextField(
                         value = newPlaylistName,
                         onValueChange = { if (it.length <= 50) newPlaylistName = it },
-                        placeholder = { Text("Create new playlist (e.g. Anime Night)") },
+                        placeholder = { Text(stringResource(R.string.playlists_new_placeholder)) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(
@@ -227,7 +229,7 @@ fun PlaylistsSheet(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Create")
+                        Text(stringResource(R.string.common_create))
                     }
                 }
             }
@@ -248,7 +250,7 @@ fun PlaylistsSheet(
                                 FilterChip(
                                     selected = false,
                                     onClick = { onCreatePlaylist(suggestion) },
-                                    label = { Text("+ $suggestion") },
+                                    label = { Text(stringResource(R.string.playlists_suggestion_chip, suggestion)) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         containerColor = VaultSurfaceElevated.copy(alpha = 0.65f),
                                         labelColor = VaultIndigoSoft
@@ -511,7 +513,7 @@ fun PlaylistsSheet(
             onDismissRequest = { playlistToDelete = null },
             containerColor = frostedDialogContainerColor(),
             title = {
-                Text("Delete \"$confirmDeleteName\"?", color = VaultTextPrimary)
+                Text(stringResource(R.string.playlists_delete_confirm_title, confirmDeleteName), color = VaultTextPrimary)
             },
             text = {
                 Text(
@@ -534,12 +536,12 @@ fun PlaylistsSheet(
                         contentColor = VaultTextPrimary
                     )
                 ) {
-                    Text("Delete")
+                    Text(stringResource(R.string.common_delete))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { playlistToDelete = null }) {
-                    Text("Cancel", color = VaultTextSecondary)
+                    Text(stringResource(R.string.common_cancel), color = VaultTextSecondary)
                 }
             }
         )

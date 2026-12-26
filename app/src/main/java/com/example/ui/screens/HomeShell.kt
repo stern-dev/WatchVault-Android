@@ -92,6 +92,7 @@ fun HomeShell(
     val selectedWrappedTheme = remember(preferredWrappedThemeKey) {
         WrappedCardTheme.fromKey(preferredWrappedThemeKey)
     }
+    val yearlyWatchGoals by viewModel.yearlyWatchGoals.collectAsStateWithLifecycle()
     val isCheckingReleases by viewModel.isCheckingReleases.collectAsStateWithLifecycle()
     val isTestingAirDateReminder by viewModel.isTestingAirDateReminder.collectAsStateWithLifecycle()
     val airDateTestStatus by viewModel.airDateTestStatus.collectAsStateWithLifecycle()
@@ -104,6 +105,7 @@ fun HomeShell(
     var selectedBucket by remember { mutableStateOf(MediaBucket.WATCHING) }
     var selectedCategory by remember { mutableStateOf<MediaCategory?>(null) }
     var selectedPlaylist by remember { mutableStateOf<String?>(null) }
+    var vaultSearchQuery by remember { mutableStateOf("") }
     var isSearchOpen by remember { mutableStateOf(false) }
     var isSettingsOpen by remember { mutableStateOf(false) }
     var isCloudBackupOpen by remember { mutableStateOf(false) }
@@ -155,8 +157,11 @@ fun HomeShell(
                         actionLabel = event.actionLabel,
                         duration = if (event.actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short
                     )
-                    if (result == SnackbarResult.ActionPerformed && event.openCloudBackupOnAction) {
-                        isCloudBackupOpen = true
+                    if (result == SnackbarResult.ActionPerformed) {
+                        when {
+                            event.undoAction != null -> event.undoAction.invoke()
+                            event.openCloudBackupOnAction -> isCloudBackupOpen = true
+                        }
                     }
                 }
                 is VaultEvent.SeasonCompleted -> seasonPromptItem = event.item
@@ -337,6 +342,10 @@ fun HomeShell(
                                                 selectedPlaylist = selectedPlaylist,
                                                 availablePlaylists = mergedPlaylists,
                                                 selectedItemIds = selectedItemIds,
+                                                allVaultItems = allItems,
+                                                sharedSearchQuery = vaultSearchQuery,
+                                                onSharedSearchQueryChange = { vaultSearchQuery = it },
+                                                onJumpToBucket = selectBucket,
                                                 showLogEpHint = !onboardingLogEpHintDismissed,
                                                 onOpenAddTitle = { isSearchOpen = true },
                                                 onDismissLogEpHint = viewModel::dismissOnboardingLogEpHint,
@@ -370,6 +379,10 @@ fun HomeShell(
                                                 reminderMinute = reminderMinute,
                                                 dayBeforeReminderEnabled = dayBeforeReminderEnabled,
                                                 selectedItemIds = selectedItemIds,
+                                                allVaultItems = allItems,
+                                                sharedSearchQuery = vaultSearchQuery,
+                                                onSharedSearchQueryChange = { vaultSearchQuery = it },
+                                                onJumpToBucket = selectBucket,
                                                 onToggleSelection = viewModel::toggleSelection,
                                                 onSelectCategory = { selectedCategory = it },
                                                 onSelectPlaylist = { selectedPlaylist = it },
@@ -395,6 +408,10 @@ fun HomeShell(
                                                 selectedPlaylist = selectedPlaylist,
                                                 availablePlaylists = mergedPlaylists,
                                                 selectedItemIds = selectedItemIds,
+                                                allVaultItems = allItems,
+                                                sharedSearchQuery = vaultSearchQuery,
+                                                onSharedSearchQueryChange = { vaultSearchQuery = it },
+                                                onJumpToBucket = selectBucket,
                                                 onToggleSelection = viewModel::toggleSelection,
                                                 onSelectCategory = { selectedCategory = it },
                                                 onSelectPlaylist = { selectedPlaylist = it },
@@ -420,6 +437,10 @@ fun HomeShell(
                                                 selectedPlaylist = selectedPlaylist,
                                                 availablePlaylists = mergedPlaylists,
                                                 selectedItemIds = selectedItemIds,
+                                                allVaultItems = allItems,
+                                                sharedSearchQuery = vaultSearchQuery,
+                                                onSharedSearchQueryChange = { vaultSearchQuery = it },
+                                                onJumpToBucket = selectBucket,
                                                 onToggleSelection = viewModel::toggleSelection,
                                                 onSelectCategory = { selectedCategory = it },
                                                 onSelectPlaylist = { selectedPlaylist = it },
@@ -592,6 +613,7 @@ fun HomeShell(
         combinedSyncState = combinedSyncState,
         lastSeenWrappedYear = lastSeenWrappedYear,
         selectedWrappedTheme = selectedWrappedTheme,
+        yearlyWatchGoals = yearlyWatchGoals,
         isSearchOpen = isSearchOpen,
         isSettingsOpen = isSettingsOpen,
         isCloudBackupOpen = isCloudBackupOpen,

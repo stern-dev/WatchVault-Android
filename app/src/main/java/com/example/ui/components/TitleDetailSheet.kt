@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -36,12 +37,16 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MovieFilter
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,6 +63,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -73,10 +79,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.backup.TitleCardSharer
 import com.example.data.tmdb.TmdbFranchisePart
 import com.example.data.tmdb.TmdbSearchCandidate
 import com.example.model.MediaItem
@@ -200,6 +209,7 @@ fun TitleDetailContent(
     val trailerKey = details?.trailerYoutubeKey
     var isTrailerPlaying by remember(item.id) { mutableStateOf(false) }
     var trailerError by remember(item.id) { mutableStateOf(false) }
+    var showShareDialog by remember(item.id) { mutableStateOf(false) }
 
     val allPlaylists = remember(availablePlaylists, item.playlists) {
         val merged = mutableListOf<String>()
@@ -315,7 +325,7 @@ fun TitleDetailContent(
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Open in YouTube")
+                                            Text(stringResource(R.string.detail_open_youtube))
                                         }
                                         OutlinedButton(
                                             onClick = {
@@ -326,7 +336,7 @@ fun TitleDetailContent(
                                             shape = RoundedCornerShape(12.dp),
                                             border = glassSpecularBorder()
                                         ) {
-                                            Text("Back to Cover", color = VaultTextPrimary)
+                                            Text(stringResource(R.string.detail_back_to_cover), color = VaultTextPrimary)
                                         }
                                     }
                                 }
@@ -364,7 +374,7 @@ fun TitleDetailContent(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Back to Cover", color = VaultTextPrimary)
+                                    Text(stringResource(R.string.detail_back_to_cover), color = VaultTextPrimary)
                                 }
 
                                 OutlinedButton(
@@ -383,7 +393,7 @@ fun TitleDetailContent(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Open in YouTube", color = VaultTextPrimary)
+                                    Text(stringResource(R.string.detail_open_youtube), color = VaultTextPrimary)
                                 }
                             }
                         }
@@ -552,8 +562,150 @@ fun TitleDetailContent(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Progress & Tag", color = VaultTextPrimary)
+                    Text(stringResource(R.string.detail_progress_tag), color = VaultTextPrimary)
                 }
+
+                IconButton(
+                    onClick = { showShareDialog = true },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(VaultSurfaceElevated.copy(alpha = 0.65f))
+                        .border(glassSpecularBorder(), RoundedCornerShape(12.dp))
+                        .testTag("detail_share_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Share,
+                        contentDescription = stringResource(R.string.title_share_cd, item.title),
+                        tint = VaultIndigoSoft,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            if (showShareDialog) {
+                AlertDialog(
+                    onDismissRequest = { showShareDialog = false },
+                    containerColor = frostedDialogContainerColor(),
+                    title = {
+                        Text(
+                            text = stringResource(R.string.title_share_dialog_title, item.title),
+                            color = VaultTextPrimary
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = stringResource(R.string.title_share_dialog_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VaultTextSecondary
+                            )
+                            GlassSurface(
+                                onClick = {
+                                    showShareDialog = false
+                                    TitleCardSharer.shareTitleCardImage(
+                                        context = context,
+                                        item = item,
+                                        tmdbRating = details?.tmdbScore
+                                    ).onFailure {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.title_share_error),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("share_title_card_option"),
+                                shape = RoundedCornerShape(12.dp),
+                                elevated = true,
+                                tintColor = VaultCrimson
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Image,
+                                        contentDescription = null,
+                                        tint = VaultTextPrimary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.title_share_styled_card),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = VaultTextPrimary
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.title_share_styled_card_desc),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = VaultTextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                            GlassSurface(
+                                onClick = {
+                                    showShareDialog = false
+                                    TitleCardSharer.shareTitleText(
+                                        context = context,
+                                        item = item,
+                                        tmdbRating = details?.tmdbScore
+                                    ).onFailure {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.title_share_error),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("share_title_text_option"),
+                                shape = RoundedCornerShape(12.dp),
+                                elevated = true
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Description,
+                                        contentDescription = null,
+                                        tint = VaultIndigoSoft,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.title_share_plain_text),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = VaultTextPrimary
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.title_share_plain_text_desc),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = VaultTextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {},
+                    dismissButton = {
+                        TextButton(onClick = { showShareDialog = false }) {
+                            Text(stringResource(R.string.common_cancel), color = VaultTextSecondary)
+                        }
+                    }
+                )
             }
 
             if (allPlaylists.isNotEmpty()) {
@@ -818,7 +970,7 @@ fun TitleDetailContent(
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Up Next", color = VaultIndigoSoft)
+                                            Text(stringResource(R.string.detail_up_next), color = VaultIndigoSoft)
                                         }
                                     }
                                 }
@@ -886,9 +1038,9 @@ fun TitleDetailContent(
                         },
                         label = {
                             val sLabel = if (selectedSeason == 0) "Specials" else "Season $selectedSeason"
-                            Text("$sLabel log & highlights")
+                            Text(stringResource(R.string.detail_season_log_label, sLabel))
                         },
-                        placeholder = { Text("Arc notes, standout episodes, or rewatch thoughts…") },
+                        placeholder = { Text(stringResource(R.string.detail_season_log_placeholder)) },
                         minLines = 2,
                         maxLines = 4,
                         colors = OutlinedTextFieldDefaults.colors(
@@ -952,8 +1104,8 @@ fun TitleDetailContent(
                 OutlinedTextField(
                     value = draftReview,
                     onValueChange = { if (it.length <= 2000) draftReview = it },
-                    label = { Text("Personal review (optional)") },
-                    placeholder = { Text("Why you loved or dropped it, favorite quotes…") },
+                    label = { Text(stringResource(R.string.detail_personal_review_label)) },
+                    placeholder = { Text(stringResource(R.string.detail_personal_review_placeholder)) },
                     minLines = 2,
                     maxLines = 4,
                     colors = OutlinedTextFieldDefaults.colors(
@@ -995,7 +1147,7 @@ fun TitleDetailContent(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Save Notes & Rating", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.detail_save_notes_rating), fontWeight = FontWeight.Bold)
                 }
             }
         }

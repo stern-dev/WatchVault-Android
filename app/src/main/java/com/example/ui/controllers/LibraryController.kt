@@ -142,11 +142,16 @@ class LibraryController(
     }
 
     fun rewatchItem(item: MediaItem) {
+        val snapshot = item.copy()
         scope.launch {
             mediaRepository.rewatchItem(currentUserId, item)
                 .onSuccess {
                     emitEvent(
-                        VaultEvent.Message("Started rewatch #${item.rewatchCount + 1} for \"${item.title}\"")
+                        VaultEvent.Message(
+                            text = "Started rewatch #${item.rewatchCount + 1} for \"${item.title}\"",
+                            actionLabel = "Undo",
+                            undoAction = { restoreSnapshotItems(listOf(snapshot), "Restored \"${snapshot.title}\"") }
+                        )
                     )
                 }
                 .onFailure { err ->
@@ -233,6 +238,8 @@ class LibraryController(
         targetBucket: MediaBucket,
         resetToStart: Boolean = false
     ) {
+        val snapshot = item.copy()
+        val previousBucket = item.bucketEnum()
         scope.launch {
             mediaRepository.moveToBucket(
                 userId = currentUserId,
@@ -244,7 +251,16 @@ class LibraryController(
                 if (targetBucket == MediaBucket.WATCHED) {
                     AirDateReminderScheduler.cancelForItem(preferencesRepository.appContext, item.id)
                 }
-                emitEvent(VaultEvent.Message("Moved \"${item.title}\" to ${targetBucket.label}"))
+                val canUndo = previousBucket != targetBucket || resetToStart
+                emitEvent(
+                    VaultEvent.Message(
+                        text = "Moved \"${item.title}\" to ${targetBucket.label}",
+                        actionLabel = if (canUndo) "Undo" else null,
+                        undoAction = if (canUndo) {
+                            { restoreSnapshotItems(listOf(snapshot), "Returned \"${snapshot.title}\" to ${previousBucket.label}") }
+                        } else null
+                    )
+                )
             }.onFailure { err ->
                 emitEvent(VaultEvent.Message(err.localizedMessage ?: "Failed to move item"))
             }
@@ -252,14 +268,34 @@ class LibraryController(
     }
 
     fun deleteItem(item: MediaItem) {
+        val snapshot = item.copy()
         scope.launch {
             mediaRepository.deleteItem(currentUserId, item.id)
                 .onSuccess {
                     AirDateReminderScheduler.cancelForItem(preferencesRepository.appContext, item.id)
-                    emitEvent(VaultEvent.Message("Removed \"${item.title}\" from vault"))
+                    emitEvent(
+                        VaultEvent.Message(
+                            text = "Removed \"${item.title}\" from vault",
+                            actionLabel = "Undo",
+                            undoAction = { restoreSnapshotItems(listOf(snapshot), "Restored \"${snapshot.title}\"") }
+                        )
+                    )
                 }
                 .onFailure { err ->
                     emitEvent(VaultEvent.Message(err.localizedMessage ?: "Failed to remove item"))
+                }
+        }
+    }
+
+    private fun restoreSnapshotItems(snapshots: List<MediaItem>, successMessage: String) {
+        if (snapshots.isEmpty()) return
+        scope.launch {
+            mediaRepository.restoreItems(currentUserId, snapshots)
+                .onSuccess {
+                    emitEvent(VaultEvent.Message(successMessage))
+                }
+                .onFailure { err ->
+                    emitEvent(VaultEvent.Message(err.localizedMessage ?: "Could not undo action"))
                 }
         }
     }
@@ -281,6 +317,7 @@ class LibraryController(
         val ids = _selectedItemIds.value
         val targets = getCurrentItems().filter { ids.contains(it.id) }
         if (targets.isEmpty()) return
+        val snapshots = targets.map { it.copy() }
         scope.launch {
             mediaRepository.batchMoveToBucket(
                 userId = currentUserId,
@@ -292,7 +329,13 @@ class LibraryController(
                     targets.forEach { AirDateReminderScheduler.cancelForItem(preferencesRepository.appContext, it.id) }
                 }
                 _selectedItemIds.value = emptySet()
-                emitEvent(VaultEvent.Message("Moved $count title(s) to ${targetBucket.label}"))
+                emitEvent(
+                    VaultEvent.Message(
+                        text = "Moved $count title(s) to ${targetBucket.label}",
+                        actionLabel = "Undo",
+                        undoAction = { restoreSnapshotItems(snapshots, "Restored $count title(s) to previous tabs") }
+                    )
+                )
             }.onFailure { err ->
                 emitEvent(VaultEvent.Message(err.localizedMessage ?: "Batch move failed"))
             }
@@ -341,12 +384,21 @@ class LibraryController(
     fun batchDeleteSelected() {
         val ids = _selectedItemIds.value.toList()
         if (ids.isEmpty()) return
+        val snapshots = getCurrentItems().filter { ids.contains(it.id) }.map { it.copy() }
         scope.launch {
             mediaRepository.batchDeleteItems(currentUserId, ids)
                 .onSuccess { count ->
                     ids.forEach { AirDateReminderScheduler.cancelForItem(preferencesRepository.appContext, it) }
                     _selectedItemIds.value = emptySet()
-                    emitEvent(VaultEvent.Message("Removed $count title(s) from vault"))
+                    emitEvent(
+                        VaultEvent.Message(
+                            text = "Removed $count title(s) from vault",
+                            actionLabel = if (snapshots.isNotEmpty()) "Undo" else null,
+                            undoAction = if (snapshots.isNotEmpty()) {
+                                { restoreSnapshotItems(snapshots, "Restored ${snapshots.size} title(s)") }
+                            } else null
+                        )
+                    )
                 }
                 .onFailure { err ->
                     emitEvent(VaultEvent.Message(err.localizedMessage ?: "Batch delete failed"))

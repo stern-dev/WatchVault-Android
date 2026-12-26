@@ -76,6 +76,8 @@ import com.example.ui.theme.VaultIndigoSoft
 import com.example.ui.theme.VaultSurface
 import com.example.ui.theme.VaultTextMuted
 import com.example.ui.theme.VaultTextPrimary
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.ui.theme.VaultTextSecondary
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -530,7 +532,7 @@ fun WaitingReleaseCalendarView(
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = VaultIndigoSoft),
                                 modifier = Modifier.height(48.dp)
                             ) {
-                                Text("Jump to next drop (${nextDrop.formatDisplay("MMM d")})")
+                                Text(stringResource(R.string.calendar_jump_next_drop, nextDrop.formatDisplay("MMM d")))
                             }
                         }
                     }

@@ -36,8 +36,11 @@ import com.example.model.MediaItem
 import com.example.ui.VaultSortOption
 import com.example.ui.components.MediaCard
 import com.example.ui.components.PickForMeSheet
+import com.example.ui.components.RatingFilter
 import com.example.ui.components.ResetFiltersPrompt
 import com.example.ui.components.VaultFilterSortBar
+import com.example.ui.components.extractAvailableGenres
+import com.example.ui.components.extractAvailableYears
 import com.example.ui.components.filterAndSortMediaItems
 import com.example.ui.components.glassSpecularBorder
 import com.example.ui.theme.VaultAmber
@@ -51,6 +54,10 @@ fun UpNextTab(
     selectedPlaylist: String? = null,
     availablePlaylists: List<String> = emptyList(),
     selectedItemIds: Set<String>,
+    allVaultItems: List<MediaItem> = emptyList(),
+    sharedSearchQuery: String? = null,
+    onSharedSearchQueryChange: ((String) -> Unit)? = null,
+    onJumpToBucket: ((MediaBucket) -> Unit)? = null,
     onToggleSelection: (String) -> Unit,
     onSelectCategory: (MediaCategory?) -> Unit,
     onSelectPlaylist: (String?) -> Unit = {},
@@ -65,13 +72,20 @@ fun UpNextTab(
 ) {
     val selectionMode = selectedItemIds.isNotEmpty()
     var selectedSourceTag by remember { mutableStateOf<String?>(null) }
-    var searchQuery by remember { mutableStateOf("") }
+    var selectedGenre by remember { mutableStateOf<String?>(null) }
+    var selectedRatingFilter by remember { mutableStateOf(RatingFilter.ALL) }
+    var selectedYear by remember { mutableStateOf<String?>(null) }
+    var localSearchQuery by remember { mutableStateOf("") }
+    val searchQuery = sharedSearchQuery ?: localSearchQuery
+    val updateSearchQuery: (String) -> Unit = onSharedSearchQueryChange ?: { localSearchQuery = it }
     var sortOption by remember { mutableStateOf(VaultSortOption.DEFAULT) }
     var isRouletteOpen by remember { mutableStateOf(false) }
 
     val allTags = remember(availableTags, items) {
         (availableTags + items.mapNotNull { it.sourceTag.takeIf { t -> t.isNotBlank() } }).distinct()
     }
+    val allGenres = remember(items) { extractAvailableGenres(items) }
+    val allYears = remember(items) { extractAvailableYears(items, MediaBucket.UP_NEXT) }
     val allPlaylists = remember(availablePlaylists, items) {
         val merged = mutableListOf<String>()
         (availablePlaylists + items.flatMap { it.playlists }).forEach { name ->
@@ -83,7 +97,17 @@ fun UpNextTab(
         merged
     }
 
-    val filtered = remember(items, selectedCategory, selectedSourceTag, selectedPlaylist, searchQuery, sortOption) {
+    val filtered = remember(
+        items,
+        selectedCategory,
+        selectedSourceTag,
+        selectedPlaylist,
+        selectedGenre,
+        selectedRatingFilter,
+        selectedYear,
+        searchQuery,
+        sortOption
+    ) {
         filterAndSortMediaItems(
             items = items,
             bucket = MediaBucket.UP_NEXT,
@@ -91,13 +115,19 @@ fun UpNextTab(
             selectedSourceTag = selectedSourceTag,
             searchQuery = searchQuery,
             sortOption = sortOption,
-            selectedPlaylist = selectedPlaylist
+            selectedPlaylist = selectedPlaylist,
+            selectedGenre = selectedGenre,
+            selectedRatingFilter = selectedRatingFilter,
+            selectedYear = selectedYear
         )
     }
 
     val hasActiveFilters = selectedCategory != null ||
         selectedSourceTag != null ||
         selectedPlaylist != null ||
+        selectedGenre != null ||
+        selectedRatingFilter != RatingFilter.ALL ||
+        selectedYear != null ||
         searchQuery.isNotBlank()
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -108,13 +138,23 @@ fun UpNextTab(
             availableTags = allTags,
             selectedPlaylist = selectedPlaylist,
             availablePlaylists = allPlaylists,
+            selectedGenre = selectedGenre,
+            availableGenres = allGenres,
+            selectedRatingFilter = selectedRatingFilter,
+            selectedYear = selectedYear,
+            availableYears = allYears,
             searchQuery = searchQuery,
             sortOption = sortOption,
+            allVaultItems = allVaultItems,
+            onJumpToBucket = onJumpToBucket,
             onSelectCategory = onSelectCategory,
             onSelectSourceTag = { selectedSourceTag = it },
             onSelectPlaylist = onSelectPlaylist,
+            onSelectGenre = { selectedGenre = it },
+            onSelectRatingFilter = { selectedRatingFilter = it },
+            onSelectYear = { selectedYear = it },
             onManagePlaylists = onManagePlaylists,
-            onSearchQueryChange = { searchQuery = it },
+            onSearchQueryChange = updateSearchQuery,
             onSelectSortOption = { sortOption = it }
         )
 
@@ -179,7 +219,10 @@ fun UpNextTab(
                                 onSelectCategory(null)
                                 onSelectPlaylist(null)
                                 selectedSourceTag = null
-                                searchQuery = ""
+                                selectedGenre = null
+                                selectedRatingFilter = RatingFilter.ALL
+                                selectedYear = null
+                                updateSearchQuery("")
                             }
                         )
                     }

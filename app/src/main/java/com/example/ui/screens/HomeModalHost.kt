@@ -80,6 +80,7 @@ internal fun HomeModalHost(
     combinedSyncState: CombinedSyncBadgeState,
     lastSeenWrappedYear: Int?,
     selectedWrappedTheme: WrappedCardTheme,
+    yearlyWatchGoals: Map<Int, Pair<Int, Int>> = emptyMap(),
     isSearchOpen: Boolean,
     isSettingsOpen: Boolean,
     isCloudBackupOpen: Boolean,
@@ -365,6 +366,8 @@ internal fun HomeModalHost(
         VaultStatsSheet(
             items = allItems,
             selectedWrappedTheme = selectedWrappedTheme,
+            yearlyWatchGoals = yearlyWatchGoals,
+            onSaveWatchGoals = viewModel::setYearlyWatchGoals,
             onSelectWrappedTheme = { viewModel.setPreferredWrappedTheme(it.storageKey) },
             onPlayWrappedStory = { year ->
                 onCloseStats()
